@@ -3,9 +3,11 @@ import { ArrowDown, ArrowUp, Zap, Clock } from "lucide-react";
 import Card from "@/components/ui/card";
 import Button from "@/components/ui/button";
 import Skeleton from "@/components/ui/skeleton";
+import { useResponsiveChartWidth } from "./useResponsiveChartWidth";
 
 export function OutstandingCollectionsChart({ data = [] }) {
   const [hoveredBar, setHoveredBar] = useState(null);
+  const { containerRef, width } = useResponsiveChartWidth(300);
 
   if (!data || data.length === 0) {
     return (
@@ -15,7 +17,6 @@ export function OutstandingCollectionsChart({ data = [] }) {
     );
   }
 
-  const width = 300;
   const height = 180;
   const paddingX = 30;
   const paddingY = 20;
@@ -35,8 +36,8 @@ export function OutstandingCollectionsChart({ data = [] }) {
   ];
 
   return (
-    <div className="relative w-full overflow-x-auto pb-4 hide-scrollbar">
-      <svg viewBox={`0 0 ${width} ${height}`} className="min-w-[300px] h-[180px] overflow-visible">
+    <div ref={containerRef} className="relative w-full min-w-0">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-[180px] overflow-visible">
         {/* Y Axis Grid lines */}
         {[0, 0.5, 1].map((p, i) => {
           const val = maxVal * p;
@@ -58,8 +59,9 @@ export function OutstandingCollectionsChart({ data = [] }) {
 
           return (
             <g key={i} className="cursor-pointer"
-               onMouseEnter={() => setHoveredBar({ ...d, idx: i, x, y: height - paddingY - (d.total_pending / maxVal) * chartHeight })}
-               onMouseLeave={() => setHoveredBar(null)}>
+                 onMouseEnter={() => setHoveredBar({ ...d, idx: i, x, y: height - paddingY - (d.total_pending / maxVal) * chartHeight })}
+                 onMouseLeave={() => setHoveredBar(null)}
+                 onClick={() => setHoveredBar({ ...d, idx: i, x, y: height - paddingY - (d.total_pending / maxVal) * chartHeight })}>
               
               {buckets.map((b) => {
                 const val = d[b.key] || 0;

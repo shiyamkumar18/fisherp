@@ -33,7 +33,7 @@ import { canAccessRoute } from "@/utils/permissions";
 import NotificationBell from "@/components/shared/notifications/NotificationBell";
 
 export default function AppLayout() {
-  const { user, logout, entitlements = [], impersonation, endImpersonation } = useAuthStore();
+  const { user, session, logout, entitlements = [], impersonation, endImpersonation } = useAuthStore();
   const { sidebarOpen, toggleSidebar, closeSidebar, theme, toggleTheme } = useUiStore();
   const location = useLocation();
   const navigate = useNavigate();
@@ -42,7 +42,7 @@ export default function AppLayout() {
 
   const handleLogout = async () => {
     try {
-      await logoutUser(); // Invalidate server-side refresh token
+      await logoutUser(session?.refresh); // Invalidate server-side refresh token
     } catch {
       // Ignore API errors — clear local session regardless
     }
@@ -144,12 +144,14 @@ export default function AppLayout() {
             animate={{ opacity: 0.4 }}
             exit={{ opacity: 0 }}
             onClick={closeSidebar}
-            className="fixed inset-0 z-40 bg-black lg:hidden"
+            className="fixed inset-0 z-40 bg-black md:hidden"
           />
         )}
-      </AnimatePresence>      {/* Sidebar Navigation - Hidden on Mobile, Visible on Desktop */}
+      </AnimatePresence>
+      {/* Sidebar Navigation */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 transform transition-transform duration-300 hidden md:flex md:flex-col md:static md:translate-x-0 bg-sidebar border-r border-border ${
+        id="app-sidebar"
+        className={`fixed inset-y-0 left-0 z-40 w-64 transform transition-transform duration-300 flex flex-col md:static md:translate-x-0 bg-sidebar border-r border-border ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -171,6 +173,7 @@ export default function AppLayout() {
           <button
             type="button"
             onClick={closeSidebar}
+            aria-label="Close navigation menu"
             className="rounded-lg p-1.5 hover:bg-border/30 md:hidden cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -248,7 +251,10 @@ export default function AppLayout() {
             <button
               type="button"
               onClick={toggleSidebar}
-              className="rounded-lg p-2 hover:bg-border/30 hidden cursor-pointer"
+              aria-label={sidebarOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={sidebarOpen}
+              aria-controls="app-sidebar"
+              className="rounded-lg p-2 hover:bg-border/30 md:hidden cursor-pointer"
             >
               <Menu className="h-5 w-5" />
             </button>

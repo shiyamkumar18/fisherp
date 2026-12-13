@@ -63,7 +63,7 @@ export default function ProfilePage() {
         
         // Load audit logs (limit 5 for profile)
         try {
-            const auditRes = await apiClient.get('/platform/audit/logs/?limit=5');
+            const auditRes = await apiClient.get('/audit/timeline/?page_size=5');
             if(auditRes.data && auditRes.data.results) setAuditLogs(auditRes.data.results);
         } catch(e) {}
         

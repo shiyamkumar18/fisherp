@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useAdminStats } from "../hooks/useAdmin";
 import { api } from "@/services/core/apiClient";
+import { platformService } from "@/services/platformService";
 import {
   TrendingUp, Users, ShieldAlert, Activity, DollarSign,
   Clock, CheckCircle, X, Play, Bell, RefreshCw, UserPlus,
@@ -71,15 +72,18 @@ function ImpersonateModal({ tenants, onClose, onToast }) {
   const [loading, setLoading] = useState(false);
 
   const submit = async () => {
-    if (!tenantId || !reason.trim()) return;
+    if (!tenantId || reason.trim().length < 10) {
+      onToast("Choose a tenant and enter a reason of at least 10 characters.", "error");
+      return;
+    }
     setLoading(true);
     try {
-      await api.post(`/platform/impersonate/${tenantId}/start/`, { reason });
+      await platformService.startTenantImpersonation(tenantId, reason);
       onToast("Impersonation session started. Redirecting…", "success");
       setTimeout(() => { window.location.href = "/dashboard"; }, 1500);
       onClose();
     } catch (err) {
-      onToast(err?.response?.data?.error || "Failed to start impersonation", "error");
+      onToast(err?.message || "Failed to start impersonation", "error");
     } finally { setLoading(false); }
   };
 
@@ -117,7 +121,7 @@ function ImpersonateModal({ tenants, onClose, onToast }) {
         </div>
         <button
           onClick={submit}
-          disabled={!tenantId || !reason.trim() || loading}
+          disabled={!tenantId || reason.trim().length < 10 || loading}
           className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-2"
         >
           {loading ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}

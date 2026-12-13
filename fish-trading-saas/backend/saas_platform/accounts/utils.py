@@ -175,7 +175,7 @@ def validate_password_strength(password):
     return True, None
 
 
-def get_tokens_for_user(user):
+def get_tokens_for_user(user, mfa_verified=False):
     """
     Production‑grade JWT with custom claims.
     Used for:
@@ -194,6 +194,7 @@ def get_tokens_for_user(user):
         "company_id": company_id,
         "is_platform_user": user.is_platform_user,
         "company_slug": company_slug,
+        "mfa_verified": bool(mfa_verified),
     }
 
     # Add to refresh token

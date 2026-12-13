@@ -1,6 +1,5 @@
 from rest_framework import permissions
 from django.utils import timezone
-from django.core.exceptions import ObjectDoesNotExist
 
 
 def check_module_permission(user, module, action):
@@ -37,16 +36,14 @@ def check_module_permission(user, module, action):
     # tenant_role is the FK added in 0002_add_tenant_role migration
     tenant_role = getattr(user, 'tenant_role', None)
     if tenant_role is not None:
-        try:
-            from saas_platform.permissions.models import RolePermission
-            return RolePermission.objects.filter(
-                role=tenant_role,
-                permission__module=module,
-                permission__action=action,
-                allowed=True,
-            ).exists()
-        except Exception:
-            pass  # fall through to legacy
+        from saas_platform.permissions.models import RolePermission
+        role = getattr(tenant_role, 'role', tenant_role)
+        return RolePermission.objects.filter(
+            role=role,
+            permission__module=module,
+            permission__action=action,
+            allowed=True,
+        ).exists()
 
     # 3. Legacy fallback based on old role string field
     role = getattr(user, 'role', 'guest')
@@ -54,22 +51,56 @@ def check_module_permission(user, module, action):
         return action == 'view'
 
     legacy_defaults = {
-        'sales':      ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
-        'purchases':  ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'trader', 'store'],
-        'inventory':  ['tenant_admin', 'branch_manager', 'supervisor', 'inventory_manager', 'store'],
-        'customers':  ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
-        'suppliers':  ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'trader', 'store'],
-        'payments':   ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
-        'financials': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
-        'settings':   ['tenant_admin'],
+        'sales': {
+            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader', 'accountant'],
+            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
+            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
+            'delete': ['tenant_admin'],
+        },
+        'purchases': {
+            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store', 'accountant'],
+            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store'],
+            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store'],
+            'delete': ['tenant_admin'],
+        },
+        'inventory': {
+            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'inventory_manager', 'store', 'trader', 'accountant'],
+            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'inventory_manager', 'store'],
+            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'inventory_manager', 'store'],
+            'delete': ['tenant_admin'],
+        },
+        'customers': {
+            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader', 'accountant'],
+            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
+            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
+            'delete': ['tenant_admin'],
+        },
+        'suppliers': {
+            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store', 'accountant'],
+            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store'],
+            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store'],
+            'delete': ['tenant_admin'],
+        },
+        'payments': {
+            'view': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant', 'trader', 'store'],
+            'edit': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
+            'create': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
+            'delete': ['tenant_admin'],
+        },
+        'financials': {
+            'view': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
+            'edit': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
+            'create': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
+            'delete': ['tenant_admin'],
+        },
+        'settings': {
+            'view': ['tenant_admin'],
+            'edit': ['tenant_admin'],
+            'create': ['tenant_admin'],
+            'delete': ['tenant_admin'],
+        },
     }
-    allowed_roles = legacy_defaults.get(module, [])
-    if action in ('view', 'edit', 'create'):
-        return role in allowed_roles
-    if action == 'delete':
-        return role == 'tenant_admin'
-
-    return False
+    return role in legacy_defaults.get(module, {}).get(action, [])
 
 
 def check_role_permission(user, required_role):

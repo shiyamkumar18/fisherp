@@ -348,20 +348,16 @@ class SupportTicketViewSet(viewsets.ModelViewSet):
         if not reason:
             return Response({'error': 'A justification reason is required to start impersonation.'}, status=status.HTTP_400_BAD_REQUEST)
             
-        from saas_platform.accounts.models_audit import ImpersonationLog
-        
-        # End any active impersonation for this platform user
-        ImpersonationLog.objects.filter(
-            platform_user=request.user, 
-            is_active=True
-        ).update(is_active=False, end_time=timezone.now())
+        from saas_platform.accounts.permissions import start_impersonation
 
-        # Start new impersonation
-        log = ImpersonationLog.objects.log_impersonation_start(
-            platform_user=request.user,
-            tenant=ticket.tenant,
-            reason=f"Ticket {ticket.id}: {reason}"
-        )
+        try:
+            log = start_impersonation(
+                request,
+                ticket.tenant,
+                f"Ticket {ticket.id}: {reason.strip()}",
+            )
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         
         # Link to ticket
         ticket.linked_impersonation = log

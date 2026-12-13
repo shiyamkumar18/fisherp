@@ -85,13 +85,23 @@ export default function RegisterPage() {
       push({ message: "Account created! Redirecting to login…" });
       setTimeout(() => navigate("/login"), 1500);
     } catch (err) {
-      const msg =
-        err?.response?.data?.errors?.detail ||
-        err?.response?.data?.detail ||
-        err?.response?.data?.message ||
-        err?.message ||
-        "Registration failed. Please try again.";
-      setError(msg);
+      const backendErrors = err?.errors || err?.response?.data?.errors;
+      const nextFieldErrors = backendErrors && typeof backendErrors === "object"
+        ? Object.fromEntries(
+            Object.entries(backendErrors)
+              .filter(([field]) => field in form)
+              .map(([field, value]) => [
+                field,
+                Array.isArray(value) ? value.join(" ") : String(value),
+              ])
+          )
+        : {};
+      const fieldMessages = backendErrors && typeof backendErrors === "object"
+        ? Object.values(backendErrors).flat().filter((message) => typeof message === "string")
+        : [];
+      const msg = fieldMessages[0] || err?.message || "Registration failed. Please try again.";
+      setFieldErrors((previous) => ({ ...previous, ...nextFieldErrors }));
+      setError(Object.keys(nextFieldErrors).length ? "" : msg);
       push({ message: msg, variant: "error" });
     } finally {
       setLoading(false);

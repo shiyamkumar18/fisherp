@@ -1,5 +1,18 @@
 {
     "python-envs.defaultEnvManager": "ms-python.python:system",
     "python-envs.pythonProjects": [],
-    "git.ignoreLimitWarning": true
+    "git.ignoreLimitWarning": true,
+    "chat.tools.terminal.autoApprove": {
+        "/^docker compose version && docker --version$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "command": true,
+        "true": true,
+        "/^python - <<'PY'\nimport yaml\nfor path in \\('docker-compose\\.yml', 'docker-compose\\.postgres\\.yml', 'docker-compose\\.prod\\.yml'\\):\n    with open\\(path\\) as stream:\n        data = yaml\\.safe_load\\(stream\\)\n    print\\(path, 'services:', ', '\\.join\\(data\\['services'\\]\\)\\)\nPY$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
+    },
+    "python.terminal.useEnvFile": true
 }

@@ -27,7 +27,14 @@ from datetime import timedelta
 import secrets
 import string
 
-from saas_platform.accounts.permissions import IsPlatformOperator, CanUseImpersonation, IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import (
+    IsPlatformOperator,
+    CanUseImpersonation,
+    IsPlatformOperatorOrReadOnlySupport,
+    start_impersonation,
+    get_active_impersonation,
+    end_impersonation,
+)
 from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier
@@ -86,30 +93,11 @@ class StartImpersonationView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        # Create impersonation log
-        impersonation = ImpersonationLog.objects.create(
-            platform_user=request.user,
-            tenant=company,
-            impersonated_user=getattr(company, 'admin', None),
-            reason=reason,
-            ip_address=get_client_ip(request),
-            user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
-            session_id=request.session.session_key or '',
-            is_active=True,
-        )
-        
-        # Log in audit
-        AuditLog.log_impersonation_start(
-            platform_user=request.user,
-            tenant=company,
-            reason=reason,
-            ip_address=get_client_ip(request)
-        )
-        
-        # Set session (for session-based auth)
-        request.session['impersonating_tenant_id'] = getattr(company, 'id', None)
-        request.session['impersonation_log_id'] = getattr(impersonation, 'id', None)
-        request.session['impersonation_start_time'] = timezone.now().isoformat()
+        try:
+            impersonation = start_impersonation(request, company, reason)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         request.session.save()
         
         return Response({
@@ -134,10 +122,7 @@ class EndImpersonationView(APIView):
     
     def post(self, request):
         # Find active impersonation
-        impersonation = ImpersonationLog.objects.filter(
-            platform_user=request.user,
-            is_active=True
-        ).first()
+        impersonation = get_active_impersonation(request, user=request.user)
         
         if not impersonation:
             return Response(
@@ -147,20 +132,8 @@ class EndImpersonationView(APIView):
         
         company = impersonation.tenant
         
-        # End impersonation
-        impersonation.end_impersonation()
-        
-        # Log end
-        AuditLog.log_impersonation_end(
-            platform_user=request.user,
-            tenant=company,
-            ip_address=get_client_ip(request)
-        )
-        
-        # Clear session
-        request.session.pop('impersonating_tenant_id', None)
-        request.session.pop('impersonation_log_id', None)
-        request.session.pop('impersonation_start_time', None)
+        end_impersonation(request)
+        impersonation.refresh_from_db()
         request.session.save()
         
         return Response({
@@ -177,15 +150,13 @@ class ImpersonationStatusView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
     
     def get(self, request):
-        impersonation = ImpersonationLog.objects.filter(
-            platform_user=request.user,
-            is_active=True
-        ).first()
+        impersonation = get_active_impersonation(request, user=request.user)
         
         if impersonation:
             tenant = impersonation.tenant
             return Response({
                 'is_impersonating': True,
+                'impersonation_id': impersonation.id,
                 'tenant': {
                     'id': getattr(tenant, 'id', None) if tenant else None,
                     'name': getattr(tenant, 'name', 'Unknown') if tenant else 'Unknown',

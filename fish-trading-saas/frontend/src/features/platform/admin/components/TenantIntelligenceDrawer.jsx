@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Building, Server, Shield, Activity, DollarSign, ArrowRight, Loader2, AlertTriangle } from "lucide-react";
 import { api } from "@/services/core/apiClient";
+import { platformService } from "@/services/platformService";
 import clsx from "clsx";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -11,10 +12,10 @@ function ImpersonateBtn({ tenantId }) {
   const handleClick = async () => {
     setLoading(true);
     try {
-      await api.post(`/platform/impersonate/${tenantId}/start/`, { reason });
+      await platformService.startTenantImpersonation(tenantId, reason);
       window.location.href = "/dashboard";
     } catch (err) {
-      alert(err?.response?.data?.error || "Failed to start impersonation");
+      alert(err?.message || "Failed to start impersonation");
     } finally { setLoading(false); }
   };
 

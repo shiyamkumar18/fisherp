@@ -4,11 +4,14 @@ API tests for authentication endpoints:
   GET  /api/auth/profile/      – current user profile
   GET  /api/auth/users/        – list users (admin only)
 """
+import pytest
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from saas_platform.companies.models import Company
+
+pytestmark = pytest.mark.django_db
 
 User = get_user_model()
 

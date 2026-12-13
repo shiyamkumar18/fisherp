@@ -9,7 +9,13 @@ from decimal import Decimal
 from datetime import timedelta
 
 from saas_platform.accounts.models import User
-from saas_platform.accounts.permissions import IsPlatformOperator, IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import (
+    IsPlatformOperator,
+    IsPlatformOperatorOrReadOnlySupport,
+    start_impersonation,
+    end_impersonation,
+    get_active_impersonation,
+)
 from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier
 from saas_platform.companies.models import Company
@@ -218,25 +224,10 @@ class ImpersonationManagementView(APIView):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Create impersonation log
-            from saas_platform.accounts.permissions import get_client_ip
-            from saas_platform.accounts.models_audit import AuditLog
-            
-            impersonation = ImpersonationLog.objects.create(
-                platform_user=request.user,
-                tenant=tenant,
-                reason=reason,
-                ip_address=get_client_ip(request),
-                user_agent=request.META.get('HTTP_USER_AGENT', '')[:500]
-            )
-            
-            # Log the action
-            AuditLog.log_impersonation_start(
-                platform_user=request.user,
-                tenant=tenant,
-                reason=reason,
-                ip_address=get_client_ip(request)
-            )
+            try:
+                impersonation = start_impersonation(request, tenant, reason)
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
             
             return Response({
                 'status': 'success',
@@ -254,28 +245,14 @@ class ImpersonationManagementView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            try:
-                impersonation = ImpersonationLog.objects.get(
-                    id=impersonation_id,
-                    platform_user=request.user,
-                    is_active=True
-                )
-            except ImpersonationLog.DoesNotExist:
+            impersonation = get_active_impersonation(request, user=request.user)
+            if impersonation is None or str(impersonation.id) != str(impersonation_id):
                 return Response(
                     {'error': 'Active impersonation not found'},
                     status=status.HTTP_404_NOT_FOUND
                 )
-            
-            from saas_platform.accounts.permissions import get_client_ip
-            from saas_platform.accounts.models_audit import AuditLog
-            
-            impersonation.end_impersonation()
-            
-            AuditLog.log_impersonation_end(
-                platform_user=request.user,
-                tenant=impersonation.tenant,
-                ip_address=get_client_ip(request)
-            )
+
+            end_impersonation(request)
             
             return Response({
                 'status': 'success',

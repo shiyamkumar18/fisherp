@@ -349,13 +349,13 @@ export function BusinessDashboard() {
       {/* ── CHARTS GRID ── */}
       {(canViewFinancial() || isTrader) && !isStore && (
         <div className="grid gap-4 lg:grid-cols-3">
-          <Card className="lg:col-span-2 flex flex-col justify-between">
-            <div className="flex items-start justify-between mb-4">
+          <Card className="min-w-0 lg:col-span-2 flex flex-col justify-between">
+            <div className="flex flex-col gap-3 mb-4 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h3 className="text-base font-bold text-textPrimary">🐟 Fish Sales Trend</h3>
                 <p className="text-xs text-textSecondary">Volume and revenue by top fish species.</p>
               </div>
-              <div className="flex bg-surface border border-border rounded-xl p-1 shadow-sm text-[11px] font-bold">
+              <div className="flex flex-wrap max-w-full bg-surface border border-border rounded-xl p-1 shadow-sm text-[11px] font-bold">
                 {[{d:1,l:"Today"},{d:7,l:"7 Days"},{d:30,l:"30 Days"},{d:90,l:"90 Days"}].map(({d,l}) => (
                   <span key={d} onClick={() => setSalesDays(d)} className={`cursor-pointer px-3 py-1.5 rounded-lg transition-all ${salesDays===d?"text-primary bg-primary/10 shadow-sm":"text-textSecondary hover:text-textPrimary hover:bg-border/30"}`}>{l}</span>
                 ))}
@@ -364,7 +364,7 @@ export function BusinessDashboard() {
             <FishSalesTrendChart data={fishSalesTrend} />
           </Card>
 
-          <Card className="flex flex-col justify-between overflow-hidden">
+          <Card className="min-w-0 flex flex-col justify-between overflow-hidden">
             <div>
               <h3 className="text-base font-bold text-textPrimary">📊 Outstanding Collections</h3>
               <p className="text-xs text-textSecondary mb-1">Aging buckets by buyer.</p>
@@ -379,7 +379,7 @@ export function BusinessDashboard() {
             <OutstandingCollectionsChart data={outstandingCollections} />
           </Card>
 
-          <Card className="lg:col-span-2 flex flex-col justify-between">
+          <Card className="min-w-0 lg:col-span-2 flex flex-col justify-between">
             <div className="mb-4">
               <h3 className="text-base font-bold text-textPrimary">⚖️ Purchase vs Sales</h3>
               <p className="text-xs text-textSecondary">Daily KG acquired vs sold — gross margin overlay.</p>
@@ -387,7 +387,7 @@ export function BusinessDashboard() {
             <DailyPurchaseVsSalesChart data={purchaseVsSales} />
           </Card>
 
-          <Card className="lg:col-span-1 flex flex-col justify-between">
+          <Card className="min-w-0 lg:col-span-1 flex flex-col justify-between">
             <div className="mb-4">
               <h3 className="text-base font-bold text-textPrimary">💸 Cash Flow Trend</h3>
               <p className="text-xs text-textSecondary">Collections over 30 days.</p>
@@ -395,7 +395,7 @@ export function BusinessDashboard() {
             <PaymentCollectionTrendChart data={paymentCollectionTrend} />
           </Card>
 
-          <Card className="lg:col-span-3 flex flex-col justify-between">
+          <Card className="min-w-0 lg:col-span-3 flex flex-col justify-between">
             <div className="mb-4">
               <h3 className="text-base font-bold text-textPrimary">📈 Market Price Trend</h3>
               <p className="text-xs text-textSecondary">Daily avg. market price / KG across species.</p>
@@ -508,16 +508,13 @@ export function BusinessDashboard() {
           {canViewFinancial() && !isStore && (
             <Card>
               <h3 className="text-base font-bold text-textPrimary">🏆 Top Products</h3>
-              <p className="text-xs text-textSecondary mb-4">Revenue, KG sold, and market demand signals.</p>
+              <p className="text-xs text-textSecondary mb-4">Revenue, weight sold, and profit from sales.</p>
               <div className="space-y-3.5">
                 {topFish.map((item, idx) => {
                   const pct = Math.round((item.revenue / maxRevenue) * 100);
-                  const badges = ["🔥 High Demand", "📈 Rising", "✅ Stable", "📦 Moderate", "⚠ Slow"];
-                  const badge = safeArrayAccess(badges, idx, "✅ Stable");
-                  const profit = Math.floor(Math.random() * 15 + 2);
-                  const kgSold = Math.floor(Math.random() * 200 + 50);
+                  const profitMargin = item.revenue ? (item.profit / item.revenue) * 100 : 0;
                   return (
-                    <div key={item.name} className="space-y-1.5">
+                    <div key={item.name || idx} className="space-y-1.5">
                       <div className="flex justify-between items-center text-xs font-bold">
                         <div className="flex items-center gap-2">
                           <span className="text-textSecondary font-extrabold opacity-40 w-4 text-sm">{idx+1}.</span>
@@ -525,14 +522,13 @@ export function BusinessDashboard() {
                           <div>
                             <span className="text-textPrimary block leading-none mb-0.5">{item.name}</span>
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] text-textSecondary font-semibold">{kgSold} KG</span>
-                              <span className="text-[9px] font-black text-warning bg-warning/10 px-1.5 py-0.5 rounded-full">{badge}</span>
+                              <span className="text-[10px] text-textSecondary font-semibold">{item.weightSold.toLocaleString()} KG</span>
                             </div>
                           </div>
                         </div>
                         <div className="text-right">
                           <span className="text-textPrimary block leading-none mb-0.5">{formatINR(item.revenue)}</span>
-                          <span className="text-[10px] text-success flex items-center justify-end gap-0.5"><ArrowUp size={10} />+{profit}% Profit</span>
+                          <span className="text-[10px] text-success flex items-center justify-end gap-0.5"><ArrowUp size={10} />{profitMargin.toFixed(1)}% Profit</span>
                         </div>
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-border/20">
@@ -547,7 +543,7 @@ export function BusinessDashboard() {
 
           {/* Inventory Health */}
           {(isAdmin || isStore) && (
-            <Card className={isStore ? "border-primary border-2" : ""}>
+            <Card className={`min-w-0 ${isStore ? "border-primary border-2" : ""}`}>
               <h3 className="text-base font-bold text-textPrimary">🧊 Inventory Health</h3>
               <p className="text-xs text-textSecondary mb-1">Cold storage status by weight and batches.</p>
               {inventoryHealth.length > 0 && (() => {

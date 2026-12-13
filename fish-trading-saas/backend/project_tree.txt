@@ -1,18 +1,15 @@
 ./
   .bandit
   .coveragerc
-  .dockerignore
+  Dockerfile.dockerignore
   .env.example
   .flake8
   .gitignore
   Dockerfile
-  Dockerfile.nginx
   conftest.py
-  docker-compose-postgres.yml
   exceptions.py
   manage.py
   pgbouncer.ini
-  postgres_init.sql
   pyproject.toml
   pytest.ini
   requirements-dev.txt

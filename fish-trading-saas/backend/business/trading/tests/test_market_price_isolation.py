@@ -1,6 +1,6 @@
 import pytest
 from django.core.exceptions import ValidationError
-from business.trading.models import MarketFishPrice, Fish
+from business.trading.models import MarketFishPrice, Fish, FishCategory
 from saas_platform.companies.models import Company
 from saas_platform.accounts.models import User
 from decimal import Decimal
@@ -13,9 +13,10 @@ class TestMarketFishPriceIsolation:
         # Platform company / None
         self.company_a = Company.objects.create(name="Company A")
         self.company_b = Company.objects.create(name="Company B")
+        category = FishCategory.objects.create(name="Market Price Fish", category_type="saltwater")
 
-        self.fish_a = Fish.objects.create(name="Vanjaram A", company=self.company_a)
-        self.fish_b = Fish.objects.create(name="Vanjaram B", company=self.company_b)
+        self.fish_a = Fish.objects.create(name="Vanjaram A", category=category, company=self.company_a)
+        self.fish_b = Fish.objects.create(name="Vanjaram B", category=category, company=self.company_b)
 
         # Global Price
         self.global_price = MarketFishPrice.objects.create(

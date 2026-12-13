@@ -28,20 +28,7 @@ RUN pip install --upgrade pip \
  && pip install --no-cache-dir -r requirements-prod.txt
 
 # ---------------------------------------------------------------------------
-# Stage 2: Frontend Builder – build Vite assets for production
-# ---------------------------------------------------------------------------
-FROM node:20-slim AS frontend-builder
-
-WORKDIR /tmp/frontend-builder
-
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
-
-COPY frontend ./
-RUN npm run build
-
-# ---------------------------------------------------------------------------
-# Stage 3: Runtime – minimal image with only what is needed to run
+# Stage 2: Runtime – minimal image with only what is needed to run
 # ---------------------------------------------------------------------------
 FROM python:3.12-slim AS runtime
 
@@ -62,11 +49,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --uid 1001 --gid appgroup --no-create-home --shell /bin/false appuser
 
 COPY --from=python-builder /opt/venv /opt/venv
-COPY --from=frontend-builder /tmp/frontend-builder/dist /app/frontend/dist
 COPY --chown=appuser:appgroup backend /app
 
 RUN mkdir -p /app/logs /app/staticfiles /app/media \
-    && chown -R appuser:appgroup /app/logs /app/staticfiles /app/media /app/frontend/dist
+    && chown -R appuser:appgroup /app/logs /app/staticfiles /app/media
 
 COPY --chown=appuser:appgroup backend/scripts/docker-entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh

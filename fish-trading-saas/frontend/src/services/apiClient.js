@@ -3,12 +3,18 @@ import { config } from "@/config";
 import { useAuthStore } from "@/store/authStore";
 
 const normalizeError = (error) => {
-  const status = error?.response?.status || 500;
+  const status = error?.response?.status || 0;
   const data = error?.response?.data || {};
+  const message = !error?.response
+    ? "Unable to connect to FisherP. Check that the server is running and try again."
+    : status >= 500
+      ? "FisherP is temporarily unavailable. Please try again later."
+      : data.error || data.detail || "The request could not be completed.";
   return {
-    message: data.error || data.detail || error.message || "Unexpected error",
-    code: data.code || "UNKNOWN_ERROR",
+    message,
+    code: data.code || (!error?.response ? "NETWORK_ERROR" : "UNKNOWN_ERROR"),
     status,
+    errors: data.errors,
   };
 };
 
@@ -24,8 +30,8 @@ apiClient.interceptors.request.use((req) => {
   if (session?.access) {
     req.headers.Authorization = `Bearer ${session.access}`;
   }
-  if (impersonation?.tenant_slug) {
-    req.headers['X-Impersonate-Tenant'] = impersonation.tenant_slug;
+  if (impersonation?.log_id) {
+    req.headers["X-Impersonation-ID"] = String(impersonation.log_id);
   }
   return req;
 });
@@ -53,7 +59,7 @@ apiClient.interceptors.response.use(
       !originalRequest.url.includes('/auth/login') &&
       !originalRequest.url.includes('/auth/token')
     ) {
-      const { session, updateAccessToken, logout } = useAuthStore.getState();
+      const { session, updateTokens, logout } = useAuthStore.getState();
 
       if (!session?.refresh) {
         logout();
@@ -81,7 +87,7 @@ apiClient.interceptors.response.use(
           { refresh: session.refresh }
         );
         const newAccess = res.data.access;
-        updateAccessToken(newAccess);
+        updateTokens(newAccess, res.data.refresh);
         processQueue(null, newAccess);
         originalRequest.headers.Authorization = `Bearer ${newAccess}`;
         return apiClient(originalRequest);

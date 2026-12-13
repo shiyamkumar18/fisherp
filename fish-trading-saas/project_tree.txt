@@ -11,18 +11,15 @@
   backend/
     .bandit
     .coveragerc
-    .dockerignore
+    Dockerfile.dockerignore
     .env.example
     .flake8
     .gitignore
     Dockerfile
-    Dockerfile.nginx
     conftest.py
-    docker-compose-postgres.yml
     exceptions.py
     manage.py
     pgbouncer.ini
-    postgres_init.sql
     pyproject.toml
     pytest.ini
     requirements-dev.txt
@@ -923,13 +920,12 @@
         theme.css
         variables.css
   nginx/
-    .dockerignore
     Dockerfile
+    Dockerfile.dockerignore
+    app-routes.conf
     nginx-staging.conf
     nginx.conf
     proxy_params.conf
     ssl.conf
   scripts/
-    docker-entrypoint.sh
-    health-check.sh
     postgres-init.sh

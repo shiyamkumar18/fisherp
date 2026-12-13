@@ -20,7 +20,7 @@ The core product principle is accurate profitability by including operational ex
 
 High-level runtime flow:
 
-1. Frontend pages (static HTML/CSS/JS)
+1. Frontend pages and assets
 2. Django + Django REST Framework APIs
 3. PostgreSQL relational database for built-in development and production
 4. Redis + Celery for async/background jobs
@@ -37,7 +37,7 @@ Current architecture characteristics:
 - Backend: Django 6, Django REST Framework, SimpleJWT, django-filter
 - API docs: drf-spectacular (Swagger and ReDoc)
 - Async: Celery with Redis broker/result backend
-- Frontend: Static HTML/CSS/JavaScript served with Django templates/static files
+- Frontend: React/Vite app plus Django templates and static files
 - Database: PostgreSQL
 
 ## Repository Layout
@@ -52,13 +52,56 @@ fish-trading-saas/
     companies/       # Tenant company/domain entities
     config/          # Django settings, URL routing, ASGI/WSGI
     health/          # Liveness/readiness checks
-  frontend/          # Static frontend pages and JavaScript modules
+  frontend/          # React/Vite frontend application
 ```
+
+## Docker Compose setups
+
+There are three Compose configurations, each for a distinct environment:
+
+| File | Purpose | Start command |
+|---|---|---|
+| `docker-compose.yml` | Local development with PostgreSQL, Redis, Django runserver, and Celery | `docker compose up -d --build` |
+| `docker-compose.staging.yml` | Staging with Gunicorn and Nginx | `docker compose -f docker-compose.staging.yml up -d --build` |
+| `docker-compose.prod.yml` | Single-host production stack with Gunicorn, Nginx/TLS, PostgreSQL, Redis, and PgBouncer | See deployment guide |
+
+Use the development file for Docker Desktop on a workstation. Staging and
+production require environment-specific configuration; production also requires
+TLS certificates. See [DOCKER_DEPLOYMENT.md](./DOCKER_DEPLOYMENT.md) for
+PowerShell, Linux deployment, operations, backup, and restore instructions.
+
+### Start frontend, backend, and PostgreSQL with Docker
+
+From the repository root:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Edit .env and replace every CHANGE_ME value with a unique random secret.
+```
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+Open the React app at `http://localhost:5173`, Django/API at
+`http://localhost:8000`, Django admin at `http://localhost:8000/django-admin/`,
+and API docs at `http://localhost:8000/api/docs/`. Inside Docker, Django
+connects to PostgreSQL using the `postgres` service name; from Windows,
+PostgreSQL is available at `localhost:5432`. Open a SQL prompt inside its
+container:
+
+```bash
+docker compose exec postgres psql -U fisherp_admin -d fisherp_db
+```
+
+Stop the stack with `docker compose down`. This preserves database data in its
+named volume.
 
 ## Prerequisites
 
-- Python 3.11+ recommended
-- Redis 6+ (required for documented local workflow)
+- Docker Desktop with Compose v2 (recommended)
+- For manual setup: Python 3.12 and PostgreSQL; Redis is required for Celery
 - `pip` and virtual environment tooling
 
 ## Quick Start
@@ -68,22 +111,17 @@ From repository root:
 ```bash
 cd fish-trading-saas/backend
 python -m venv .venv
-source .venv/bin/activate
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-Create `.env` inside `fish-trading-saas/backend`:
+Create the root `.env` from the checked-in template and replace every
+`CHANGE_ME` value with a unique secret. The root `.env` is ignored by Git and
+is read by both Django and Docker Compose:
 
-```env
-SECRET_KEY=change-me-in-local
-DEBUG=True
-ALLOWED_HOSTS=localhost,127.0.0.1,0.0.0.0
-
-DB_NAME=fisherp_dev
-DB_USER=fisherp_user
-DB_PASSWORD=fisherp_pass
-DB_HOST=localhost
-DB_PORT=5432
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
 ```
 
 Initialize RBAC and data:
@@ -126,23 +164,28 @@ python manage.py runserver 0.0.0.0:8000
 
 ## Frontend Access
 
-Frontend files live in `fish-trading-saas/frontend` and are used as static/template pages by Django configuration.
+The React/Vite frontend lives in `fish-trading-saas/frontend`.
 
-- App entry: `http://localhost:8000/login/`
-- Default root route: `http://localhost:8000/`
-- API base used by frontend scripts: `${window.location.origin}/api`
+- Docker Desktop development frontend: `http://localhost:5173`
+- Development Django/API: `http://localhost:8000`
+- Staging frontend: `http://localhost:8080` (local HTTP only)
+- Production frontend and API: served through Nginx on ports 80/443
 
-No Node build step is currently required in this repository.
+Production and staging build the React app into Nginx; local Docker development
+runs Vite with hot reload. A Node build is required for production images.
 
 ## Database
 
-FisherP requires PostgreSQL for development and production. Ensure a running PostgreSQL instance is available and configured before starting the backend.
+FisherP requires PostgreSQL for development and production. Configure
+`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, and `DB_SSLMODE` in
+the root `.env`; keep production credentials in a separate deployment secret
+store or environment-specific file.
 
-1. Create a PostgreSQL database and user.
-2. Set `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, and `DB_PORT` in `.env`.
-3. Run `python manage.py migrate` to initialize the schema.
+Run `python manage.py migrate` to initialize the schema after PostgreSQL is
+available.
 
-The repository includes Docker Compose stacks that wire the backend to PostgreSQL for local and production-ready deployment.
+The repository includes Docker Compose stacks that wire the backend to
+PostgreSQL for local development and single-host deployment.
 
 ## Authentication, RBAC, and Seed Users
 
@@ -215,11 +258,12 @@ Sold package state is updated after transaction completion.
 
 ## Deployment Notes
 
-- Use PostgreSQL for production.
-- Keep Redis and Celery worker/beat running for scheduled/background tasks.
-- Set `DEBUG=False` and secure `SECRET_KEY`.
-- Configure `ALLOWED_HOSTS` explicitly for deployment domains.
-- Serve static files with production web server strategy.
+The Compose files provide deployment building blocks, not a fully managed or
+high-availability platform. Review [DOCKER_DEPLOYMENT.md](./DOCKER_DEPLOYMENT.md)
+before deploying. In particular, Nginx blocks `/media/` with a 404 because
+uploaded tenant files do not yet have a protected download flow with
+object-level authorization. Implement and test authorized downloads before
+exposing those files.
 
 ## Roadmap (High-Level)
 

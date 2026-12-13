@@ -1,8 +1,10 @@
 from .auth import (  # noqa: F401
     UnifiedLoginView,
+    UnifiedLoginAPIView,
     TenantLoginView,
     TenantRegisterView,
     PlatformLoginView,
+    PlatformLoginAPIView,
     UserLoginView,
     SendOTPView,
     VerifyOTPView,
@@ -20,6 +22,7 @@ from .two_factor import (  # noqa: F401
     TwoFactorVerifyView,
     TwoFactorSetupView,
     TwoFactorDisableView,
+    TwoFactorLoginVerifyView,
 )
 from .impersonation import (  # noqa: F401
     ImpersonationAPIView,

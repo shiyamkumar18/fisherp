@@ -665,13 +665,11 @@ class PaymentViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
     serializer_class = PaymentSerializer
 
     def get_permissions(self):
-        if self.action in ['list', 'retrieve', 'by_category', 'statistics', 'record_payment', 'mark_delivered', 'process_return']:
+        if self.action in ['list', 'retrieve', 'by_category', 'statistics', 'metadata']:
             return [CanViewPayments()]
-        if self.action in ['create', 'update', 'partial_update', 'toggle_active']:
-            return [CanEditPayments()]
         if self.action in ['destroy']:
             return [CanDeletePayments()]
-        return [CanViewPayments()]
+        return [CanEditPayments()]
 
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['payment_type', 'payment_mode', 'is_cleared', 'approval_status', 'date']
@@ -724,6 +722,20 @@ class PaymentViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
         from business.trading.services.payment_service import PaymentService
         try:
             payment = PaymentService.approve_payment(payment, request.user)
+            return Response(self.get_serializer(payment).data)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=400)
+
+    @action(detail=True, methods=['post'])
+    def reject(self, request, pk=None):
+        payment = self.get_object()
+        from business.trading.services.payment_service import PaymentService
+        try:
+            payment = PaymentService.reject_payment(
+                payment,
+                request.user,
+                request.data.get('reason', ''),
+            )
             return Response(self.get_serializer(payment).data)
         except ValueError as e:
             return Response({'error': str(e)}, status=400)

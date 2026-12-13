@@ -7,11 +7,14 @@ Verifies:
 - Platform users cannot access tenant data
 - is_staff enforcement
 """
+import pytest
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from saas_platform.companies.models import Company
+
+pytestmark = pytest.mark.django_db
 
 User = get_user_model()
 

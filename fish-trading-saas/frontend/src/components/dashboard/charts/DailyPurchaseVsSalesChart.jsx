@@ -3,9 +3,11 @@ import { ArrowDown, ArrowUp, Zap, Clock } from "lucide-react";
 import Card from "@/components/ui/card";
 import Button from "@/components/ui/button";
 import Skeleton from "@/components/ui/skeleton";
+import { useResponsiveChartWidth } from "./useResponsiveChartWidth";
 
 export function DailyPurchaseVsSalesChart({ data = [] }) {
   const [hoveredPoint, setHoveredPoint] = useState(null);
+  const { containerRef, width } = useResponsiveChartWidth();
 
   if (!data || data.length === 0) return (
     <div className="w-full h-[150px] flex items-center justify-center text-textSecondary text-sm">
@@ -13,7 +15,6 @@ export function DailyPurchaseVsSalesChart({ data = [] }) {
     </div>
   );
 
-  const width = 500;
   const height = 180;
   const paddingX = 40;
   const paddingY = 20;
@@ -39,8 +40,8 @@ export function DailyPurchaseVsSalesChart({ data = [] }) {
   );
 
   return (
-    <div className="relative w-full overflow-x-auto pb-4 hide-scrollbar">
-      <svg viewBox={`0 0 ${width} ${height}`} className="min-w-[500px] h-[180px] overflow-visible">
+    <div ref={containerRef} className="relative w-full min-w-0">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-[180px] overflow-visible">
         {/* Y Axis */}
         {[0, 0.25, 0.5, 0.75, 1].map((p, i) => {
           const val = maxVal * p;
@@ -67,7 +68,8 @@ export function DailyPurchaseVsSalesChart({ data = [] }) {
         {points.map((p, i) => (
           <g key={`interaction-${i}`} className="cursor-pointer"
              onMouseEnter={() => setHoveredPoint({ ...p, idx: i })}
-             onMouseLeave={() => setHoveredPoint(null)}>
+             onMouseLeave={() => setHoveredPoint(null)}
+             onClick={() => setHoveredPoint({ ...p, idx: i })}>
             <circle cx={p.x} cy={p.yLine} r={hoveredPoint?.idx === i ? "4" : "2"} fill="#f59e0b" className="transition-all" />
             <circle cx={p.x} cy={p.yLine} r="14" fill="transparent" />
             <rect x={p.x - barWidth} y={paddingY} width={barWidth * 2} height={chartHeight} fill="transparent" />
@@ -82,7 +84,7 @@ export function DailyPurchaseVsSalesChart({ data = [] }) {
         ))}
       </svg>
       
-      <div className="flex gap-4 justify-end mt-2 text-[10px] text-textSecondary font-bold px-4">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 justify-end mt-2 text-[10px] text-textSecondary font-bold px-1 sm:px-4">
         <div className="flex items-center gap-1"><span className="w-2 h-2 rounded bg-primary/20 block" /> Purchase (KG)</div>
         <div className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-warning block" /> Sales (KG)</div>
       </div>

@@ -3,10 +3,13 @@ Unit tests for the accounts app User model.
 Covers: role normalization, platform vs tenant separation, field validation,
 helper properties, and account security fields.
 """
+import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 
 from saas_platform.companies.models import Company
+
+pytestmark = pytest.mark.django_db
 
 User = get_user_model()
 
