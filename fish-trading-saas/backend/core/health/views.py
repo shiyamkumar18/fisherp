@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 class HealthLiveView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_classes = []
 
     def get(self, request):
         return Response({'status': 'healthy'})

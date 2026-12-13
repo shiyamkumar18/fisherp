@@ -1,4 +1,5 @@
 import { apiClient } from "@/services/apiClient";
+import { useAuthStore } from "@/store/authStore";
 
 export const platformService = {
   // Fetch SaaS KPIs and stats
@@ -31,13 +32,37 @@ export const platformService = {
     return res.data;
   },
 
-  // Impersonate a tenant
-  impersonateTenant: async (tenantSlug, reason) => {
-    const res = await apiClient.post(`/impersonate/`, {
-      tenant_slug: tenantSlug,
-      reason,
+  // Start impersonation and persist the session for tenant routes and the exit banner.
+  startTenantImpersonation: async (tenantId, reason) => {
+    let data;
+    try {
+      const res = await apiClient.post(`/platform/impersonate/${tenantId}/start/`, {
+        reason,
+      });
+      data = res.data;
+    } catch (error) {
+      if (error?.status !== 400) throw error;
+
+      const status = await apiClient.get("/platform/impersonate/status/");
+      if (
+        !status.data?.is_impersonating ||
+        String(status.data.tenant?.id) !== String(tenantId)
+      ) {
+        throw error;
+      }
+      data = status.data;
+    }
+
+    const tenant = data.tenant || {};
+    useAuthStore.getState().setImpersonation({
+      ...data,
+      log_id: data.impersonation_id || data.log_id || null,
+      tenant_id: tenant.id || data.tenant_id,
+      tenant_name: tenant.name || data.tenant_name,
+      tenant_slug: tenant.slug || data.tenant_slug,
+      role: data.role || "tenant_admin",
     });
-    return res.data;
+    return data;
   },
 
   // Fetch platform-wide audit logs

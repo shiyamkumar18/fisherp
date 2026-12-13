@@ -1,5 +1,6 @@
 import pytest
 from decimal import Decimal
+from datetime import timedelta
 from django.utils import timezone
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier, SubscriptionAddOn, SubscriptionAddOnPurchase
 from saas_platform.companies.models import Company
@@ -71,6 +72,13 @@ class TestSubscriptionEntitlementService:
         assert SubscriptionService.has_feature(self.company, FEATURE_PURCHASE) is False
         
         # Except read-only explicitly if requested
+        assert SubscriptionService.has_feature(self.company, "readonly_dashboard") is True
+
+    def test_expired_subscription_date_allows_only_readonly_dashboard(self, setup_data):
+        self.subscription.expiry_date = timezone.now() - timedelta(days=1)
+        self.subscription.save()
+
+        assert SubscriptionService.has_feature(self.company, FEATURE_PURCHASE) is False
         assert SubscriptionService.has_feature(self.company, "readonly_dashboard") is True
 
     def test_get_entitlements(self, setup_data):

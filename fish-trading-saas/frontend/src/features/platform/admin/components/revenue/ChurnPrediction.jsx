@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Zap, AlertTriangle, MessageSquare, ShieldAlert, Sparkles, UserPlus, Gift, Send, Calendar } from 'lucide-react';
+import { AlertTriangle, MessageSquare, ShieldAlert, Sparkles, Send } from 'lucide-react';
 import { useToast } from "@/components/shared/toast-provider";
 import clsx from 'clsx';
 
@@ -21,20 +21,15 @@ export function ChurnPrediction({ churnRisk = [], onRetentionAction }) {
     <div className="bg-[#121215] border border-white/10 rounded-2xl overflow-hidden shadow-2xl flex flex-col h-full">
       <div className="p-5 border-b border-white/5 bg-[#18181c]">
         <h3 className="text-base font-bold text-white flex items-center gap-2">
-          <Sparkles size={18} className="text-amber-400" /> AI Churn Risk Prediction Engine
+          <Sparkles size={18} className="text-amber-400" /> Subscription Risk Indicators
         </h3>
-        <p className="text-xs text-slate-400 mt-1">Machine learning churn model alerting you of customer accounts showing early warning churn signals.</p>
+        <p className="text-xs text-slate-400 mt-1">Risk scores and reasons based on subscription payment and renewal data.</p>
       </div>
 
       <div className="p-5 flex-1 overflow-y-auto custom-scrollbar space-y-4">
         {churnRisk.map((risk, idx) => {
           const isHighRisk = risk.risk_score > 80;
-          // Derived mock risk factors for realistic detail
-          const riskReasons = [
-            "Low dashboard login activity (-42% last month)",
-            risk.risk_score > 80 ? "3 Failed payment retries on Stripe" : "Nearing subscription renewal date",
-            "2 Open support tickets (Priority: High)"
-          ];
+          const riskReasons = Array.isArray(risk.all_reasons) ? risk.all_reasons : [risk.primary_reason].filter(Boolean);
 
           return (
             <div key={idx} className="bg-white/[0.02] border border-white/5 rounded-xl p-4 space-y-3.5 hover:border-white/10 transition-colors">
@@ -47,7 +42,7 @@ export function ChurnPrediction({ churnRisk = [], onRetentionAction }) {
                   "text-xs font-bold px-2 py-1 rounded border uppercase tracking-wide",
                   isHighRisk ? "bg-rose-500/10 text-rose-400 border-rose-500/20 animate-pulse" : "bg-amber-500/10 text-amber-400 border-amber-500/20"
                 )}>
-                  {risk.risk_score}% Churn Risk
+                  Risk score: {risk.risk_score}/100
                 </span>
               </div>
 
@@ -67,11 +62,8 @@ export function ChurnPrediction({ churnRisk = [], onRetentionAction }) {
               {/* Action Toolbar */}
               <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
                 {[
-                  { id: 'discount', label: 'Offer Discount', icon: <Gift size={11} />, style: 'bg-indigo-600 hover:bg-indigo-500 text-white' },
-                  { id: 'contact', label: 'Contact Tenant', icon: <MessageSquare size={11} />, style: 'bg-white/5 hover:bg-white/10 text-slate-300' },
-                  { id: 'campaign', label: 'Run Campaign', icon: <Send size={11} />, style: 'bg-white/5 hover:bg-white/10 text-slate-300' },
-                  { id: 'manager', label: 'Assign Manager', icon: <UserPlus size={11} />, style: 'bg-white/5 hover:bg-white/10 text-slate-300' },
-                  { id: 'followup', label: 'Schedule Follow', icon: <Calendar size={11} />, style: 'bg-white/5 hover:bg-white/10 text-slate-300' }
+                  { id: 'notify', label: 'Notify Tenant', icon: <MessageSquare size={11} />, style: 'bg-indigo-600 hover:bg-indigo-500 text-white' },
+                  { id: 'contact', label: 'Open Support Ticket', icon: <Send size={11} />, style: 'bg-white/5 hover:bg-white/10 text-slate-300' }
                 ].map(action => {
                   const key = `${risk.tenant_name}-${action.id}`;
                   const isCurrentLoading = actionLoading === key;

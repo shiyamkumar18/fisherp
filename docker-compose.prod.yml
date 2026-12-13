@@ -1,83 +1,81 @@
-# =============================================================================
-# FisherP – Production Docker Compose
-# Full production stack: Postgres, Redis, PgBouncer, Gunicorn, Celery, Nginx
-#
-# Pre-requisites:
-#   1. Copy fish-trading-saas/.env.docker.example to .env and fill in values.
-#   2. Place SSL certificates at fish-trading-saas/nginx/ssl/fullchain.pem
-#      and fish-trading-saas/nginx/ssl/privkey.pem
-#
-# Usage:
-#   docker compose -f docker-compose.prod.yml pull
-#   docker compose -f docker-compose.prod.yml up -d
-#   docker compose -f docker-compose.prod.yml exec web python manage.py createsuperuser
-# =============================================================================
+# Single-host production Compose stack. Nginx is the only public service.
+# Provide required secrets via --env-file or the deployment environment.
+
+name: fisherp-prod
+
+x-app-environment: &app-environment
+  DJANGO_SETTINGS_MODULE: config.settings_prod
+  DEBUG: "False"
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
+  ALLOWED_HOSTS: ${ALLOWED_HOSTS:?Set ALLOWED_HOSTS}
+  DB_NAME: ${DB_NAME:-fisherp_prod}
+  DB_USER: ${DB_USER:-fisherp_user}
+  DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+  DB_CONN_MAX_AGE: "0"
+  DB_SSLMODE: ${DB_SSLMODE:-disable}
+  USE_PGBOUNCER: "True"
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/2
+  CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0
+  CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/1
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS}
+  CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:?Set CSRF_TRUSTED_ORIGINS}
+  JWT_ACCESS_TOKEN_LIFETIME_MINUTES: ${JWT_ACCESS_TOKEN_LIFETIME_MINUTES:-15}
+  EMAIL_HOST: ${EMAIL_HOST:-smtp.sendgrid.net}
+  EMAIL_PORT: ${EMAIL_PORT:-587}
+  EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+  EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+  DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-noreply@fisherp.com}
+  SERVER_EMAIL: ${SERVER_EMAIL:-noreply@fisherp.com}
+  SENTRY_DSN: ${SENTRY_DSN:-}
 
 services:
-
-  # ---------------------------------------------------------------------------
-  # PostgreSQL 15
-  # ---------------------------------------------------------------------------
   postgres:
-    image: postgres:15-alpine
+    image: postgres:15.10-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-fisherp_prod}
       POSTGRES_USER: ${DB_USER:-fisherp_user}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      DB_NAME: ${DB_NAME:-fisherp_prod}
+      DB_USER: ${DB_USER:-fisherp_user}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - postgres_backup:/var/backups/postgresql
       - ./fish-trading-saas/scripts/postgres-init.sh:/docker-entrypoint-initdb.d/01_init.sh:ro
     expose:
       - "5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-fisherp_user} -d ${DB_NAME:-fisherp_prod}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 30s
-    command: >
-      postgres
-        -c max_connections=200
-        -c shared_buffers=256MB
-        -c effective_cache_size=768MB
-        -c maintenance_work_mem=64MB
-        -c checkpoint_completion_target=0.9
-        -c wal_buffers=16MB
-        -c default_statistics_target=100
-        -c random_page_cost=1.1
-        -c effective_io_concurrency=200
-        -c log_min_duration_statement=500
-        -c log_line_prefix='%t [%p]: [%l-1] user=%u,db=%d,app=%a,client=%h '
-        -c log_checkpoints=on
-        -c log_connections=on
-        -c log_disconnections=on
-        -c log_lock_waits=on
-        -c deadlock_timeout=1s
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 1G
-        reservations:
-          cpus: '0.5'
-          memory: 512M
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - log_min_duration_statement=1000
+    cpus: 2.0
+    mem_limit: 1g
     networks:
-      - backend_net
+      - backend
 
-  # ---------------------------------------------------------------------------
-  # PgBouncer – connection pooler (transaction mode)
-  # ---------------------------------------------------------------------------
   pgbouncer:
     image: bitnami/pgbouncer:1.22.1
     restart: unless-stopped
     environment:
       POSTGRESQL_HOST: postgres
-      POSTGRESQL_PORT: 5432
+      POSTGRESQL_PORT: "5432"
       POSTGRESQL_DATABASE: ${DB_NAME:-fisherp_prod}
       POSTGRESQL_USERNAME: ${DB_USER:-fisherp_user}
-      POSTGRESQL_PASSWORD: ${DB_PASSWORD}
+      POSTGRESQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
       PGBOUNCER_DATABASE: ${DB_NAME:-fisherp_prod}
       PGBOUNCER_POOL_MODE: transaction
       PGBOUNCER_MAX_CLIENT_CONN: 200
@@ -85,74 +83,76 @@ services:
       PGBOUNCER_MIN_POOL_SIZE: 5
       PGBOUNCER_RESERVE_POOL_SIZE: 5
       PGBOUNCER_SERVER_IDLE_TIMEOUT: 600
-      PGBOUNCER_LOG_CONNECTIONS: 0
-      PGBOUNCER_LOG_DISCONNECTIONS: 0
     expose:
       - "6432"
     depends_on:
       postgres:
         condition: service_healthy
-    deploy:
-      resources:
-        limits:
-          cpus: '0.5'
-          memory: 128M
+    cpus: 0.5
+    mem_limit: 128m
     networks:
-      - backend_net
+      - backend
 
-  # ---------------------------------------------------------------------------
-  # Redis – cache + Celery broker
-  # ---------------------------------------------------------------------------
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.2-alpine
     restart: unless-stopped
-    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
     volumes:
       - redis_data:/data
     expose:
       - "6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping"]
       interval: 10s
       timeout: 5s
       retries: 5
-    deploy:
-      resources:
-        limits:
-          cpus: '0.5'
-          memory: 768M
-        reservations:
-          memory: 256M
+    cpus: 0.5
+    mem_limit: 768m
     networks:
-      - backend_net
+      - backend
 
-  # ---------------------------------------------------------------------------
-  # Django / Gunicorn application server
-  # ---------------------------------------------------------------------------
+  migrate:
+    build:
+      context: ./fish-trading-saas
+      dockerfile: backend/Dockerfile
+    image: fisherp-backend:${IMAGE_TAG:?Set IMAGE_TAG to a release tag}
+    restart: "no"
+    environment:
+      <<: *app-environment
+      APP_ROLE: migrate
+      DB_HOST: postgres
+      DB_PORT: "5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - static_files:/app/staticfiles
+    command: ["true"]
+    networks:
+      - backend
+
   web:
     build:
       context: ./fish-trading-saas
       dockerfile: backend/Dockerfile
-    image: fisherp-backend:${IMAGE_TAG:-latest}
+    image: fisherp-backend:${IMAGE_TAG:?Set IMAGE_TAG to a release tag}
     restart: unless-stopped
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings_postgres
+      <<: *app-environment
       APP_ROLE: web
-      SECRET_KEY: ${SECRET_KEY}
-      DEBUG: "False"
-      ALLOWED_HOSTS: ${ALLOWED_HOSTS}
-      DB_NAME: ${DB_NAME:-fisherp_prod}
-      DB_USER: ${DB_USER:-fisherp_user}
-      DB_PASSWORD: ${DB_PASSWORD}
       DB_HOST: pgbouncer
       DB_PORT: "6432"
-      DB_CONN_MAX_AGE: "0"
-      USE_PGBOUNCER: "True"
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
-      JWT_ACCESS_TOKEN_LIFETIME_MINUTES: ${JWT_ACCESS_TOKEN_LIFETIME_MINUTES:-15}
     expose:
       - "8000"
     depends_on:
@@ -162,164 +162,114 @@ services:
         condition: service_started
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     volumes:
-      - static_files:/app/staticfiles
+      - static_files:/app/staticfiles:ro
       - media_files:/app/media
-      - prod_logs:/app/logs
     healthcheck:
-      test: ["CMD", "curl", "-fs", "http://localhost:8000/health/"]
+      test: ["CMD-SHELL", "curl -fsS -H \"Host: $${ALLOWED_HOSTS%%,*}\" -H 'X-Forwarded-Proto: https' http://localhost:8000/health/"]
       interval: 30s
       timeout: 10s
       start_period: 60s
       retries: 3
-    deploy:
-      # NOTE: replicas and resource limits under deploy: are only honoured in
-      # Docker Swarm mode (docker stack deploy). With plain docker compose,
-      # use --scale web=N for replicas; resource limits are ignored.
-      replicas: 2
-      resources:
-        limits:
-          cpus: '2'
-          memory: 2G
-        reservations:
-          cpus: '0.5'
-          memory: 512M
-      restart_policy:
-        condition: on-failure
-        delay: 5s
-        max_attempts: 3
+    cpus: 2.0
+    mem_limit: 2g
     networks:
-      - backend_net
-      - frontend_net
+      - backend
+      - frontend
 
-  # ---------------------------------------------------------------------------
-  # Celery worker
-  # ---------------------------------------------------------------------------
   celery:
     build:
       context: ./fish-trading-saas
       dockerfile: backend/Dockerfile
-    image: fisherp-backend:${IMAGE_TAG:-latest}
+    image: fisherp-backend:${IMAGE_TAG:?Set IMAGE_TAG to a release tag}
     restart: unless-stopped
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings_postgres
+      <<: *app-environment
       APP_ROLE: celery
-      SECRET_KEY: ${SECRET_KEY}
-      DEBUG: "False"
-      DB_NAME: ${DB_NAME:-fisherp_prod}
-      DB_USER: ${DB_USER:-fisherp_user}
-      DB_PASSWORD: ${DB_PASSWORD}
       DB_HOST: pgbouncer
       DB_PORT: "6432"
-      DB_CONN_MAX_AGE: "0"
-      USE_PGBOUNCER: "True"
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
     depends_on:
-      - web
-      - redis
-    volumes:
-      - prod_logs:/app/logs
-    command: >
-      celery -A trading.celery:app worker
-        --loglevel=info
-        --concurrency=4
-        --max-tasks-per-child=1000
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 1G
-        reservations:
-          cpus: '0.25'
-          memory: 256M
+      pgbouncer:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command:
+      - celery
+      - -A
+      - trading.celery:app
+      - worker
+      - --loglevel=info
+      - --concurrency=4
+      - --max-tasks-per-child=1000
+    healthcheck:
+      test: ["CMD", "celery", "-A", "trading.celery:app", "inspect", "ping", "--timeout=5"]
+      interval: 60s
+      timeout: 10s
+      start_period: 40s
+      retries: 3
+    cpus: 2.0
+    mem_limit: 1g
     networks:
-      - backend_net
+      - backend
 
-  # ---------------------------------------------------------------------------
-  # Celery Beat – periodic task scheduler (single instance only)
-  # ---------------------------------------------------------------------------
   celery-beat:
     build:
       context: ./fish-trading-saas
       dockerfile: backend/Dockerfile
-    image: fisherp-backend:${IMAGE_TAG:-latest}
+    image: fisherp-backend:${IMAGE_TAG:?Set IMAGE_TAG to a release tag}
     restart: unless-stopped
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings_postgres
+      <<: *app-environment
       APP_ROLE: celery-beat
-      SECRET_KEY: ${SECRET_KEY}
-      DEBUG: "False"
-      DB_NAME: ${DB_NAME:-fisherp_prod}
-      DB_USER: ${DB_USER:-fisherp_user}
-      DB_PASSWORD: ${DB_PASSWORD}
       DB_HOST: pgbouncer
       DB_PORT: "6432"
-      DB_CONN_MAX_AGE: "0"
-      USE_PGBOUNCER: "True"
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
     depends_on:
-      - web
-      - redis
-    volumes:
-      - prod_logs:/app/logs
-    command: celery -A trading.celery:app beat --loglevel=info
-    deploy:
-      resources:
-        limits:
-          cpus: '0.5'
-          memory: 256M
+      pgbouncer:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: ["celery", "-A", "trading.celery:app", "beat", "--loglevel=info"]
+    cpus: 0.5
+    mem_limit: 256m
     networks:
-      - backend_net
+      - backend
 
-  # ---------------------------------------------------------------------------
-  # Nginx – reverse proxy with SSL termination
-  # ---------------------------------------------------------------------------
   nginx:
     build:
-      context: ./fish-trading-saas/nginx
-      dockerfile: Dockerfile
+      context: ./fish-trading-saas
+      dockerfile: nginx/Dockerfile
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "80:8080"
+      - "443:8443"
     depends_on:
       web:
         condition: service_healthy
     volumes:
       - static_files:/var/www/static:ro
-      - media_files:/var/www/media:ro
       - ./fish-trading-saas/nginx/ssl:/etc/nginx/ssl:ro
     healthcheck:
-      test: ["CMD", "curl", "-fs", "http://localhost/health/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/_nginx-health"]
       interval: 30s
       timeout: 5s
       retries: 3
-    deploy:
-      resources:
-        limits:
-          cpus: '1'
-          memory: 256M
-        reservations:
-          cpus: '0.1'
-          memory: 64M
+    cpus: 1.0
+    mem_limit: 256m
     networks:
-      - frontend_net
+      - frontend
 
 volumes:
   postgres_data:
-  postgres_backup:
   redis_data:
   static_files:
   media_files:
-  prod_logs:
 
 networks:
-  backend_net:
-    driver: bridge
-    internal: true     # Not accessible from the host – only service-to-service
-  frontend_net:
-    driver: bridge     # Nginx + web services accessible from the host
+  backend:
+  frontend:

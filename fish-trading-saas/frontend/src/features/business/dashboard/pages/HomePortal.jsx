@@ -18,7 +18,8 @@ import {
 } from 'lucide-react';
 import { useTranslation } from '@/utils/i18n.jsx';
 import { offlineDB } from '@/utils/offline-db';
-import axios from 'axios';
+import { apiClient } from '@/services/apiClient';
+import { config } from '@/config';
 
 export default function HomePortal() {
   const { t, lang, changeLanguage } = useTranslation();
@@ -53,10 +54,7 @@ export default function HomePortal() {
 
   const fetchMarketPrices = async () => {
     try {
-      const token = localStorage.getItem('token');
-      const response = await axios.get('/api/market-prices/', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const response = await apiClient.get('/market-prices/');
       setMarketPrices(response.data.results || response.data || []);
       // Cache prices offline
       await offlineDB.setCache('market_prices', response.data.results || response.data || []);
@@ -69,10 +67,7 @@ export default function HomePortal() {
 
   const fetchSuggestions = async () => {
     try {
-      const token = localStorage.getItem('token');
-      const response = await axios.get('/api/market-prices/suggestions/', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const response = await apiClient.get('/market-prices/suggestions/');
       setSuggestions(response.data || []);
       await offlineDB.setCache('suggestions', response.data || []);
     } catch (error) {
@@ -87,16 +82,18 @@ export default function HomePortal() {
     if (queue.length === 0) return;
 
     setSyncStatus('syncing');
-    const token = localStorage.getItem('token');
+    const apiBasePath = new URL(config.apiBaseUrl, window.location.origin).pathname.replace(/\/$/, '');
 
     // Sync queue items sequentially (newest wins / sequential sync)
     for (const item of queue) {
       try {
-        await axios({
-          url: item.url,
+        const requestUrl = apiBasePath && apiBasePath !== '/' && item.url.startsWith(`${apiBasePath}/`)
+          ? item.url.slice(apiBasePath.length)
+          : item.url;
+        await apiClient({
+          url: requestUrl,
           method: item.method,
           data: item.data,
-          headers: { Authorization: `Bearer ${token}` }
         });
         await offlineDB.removeFromQueue(item.id);
       } catch (error) {

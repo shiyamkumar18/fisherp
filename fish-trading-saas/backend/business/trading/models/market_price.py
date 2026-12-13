@@ -24,7 +24,13 @@ class MarketFishPriceManager(CompanyManager):
     def get_market_average(self, fish, company=None):
         """Safely compute average using effective prices across cities."""
         # For average, we need to gather the effective price per city.
-        cities = self.get_queryset().filter(fish=fish).values_list('city', flat=True).distinct()
+        cities = (
+            self.get_queryset()
+            .filter(fish=fish)
+            .order_by()
+            .values_list('city', flat=True)
+            .distinct()
+        )
         prices = []
         for city in cities:
             eff_price = self.get_effective_price(fish, city, company)

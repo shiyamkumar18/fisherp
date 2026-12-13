@@ -37,8 +37,10 @@ export const fetchDashboardOverview = async () => {
       activeSuppliers: od.active_suppliers_count ?? 0,
     },
     topFish: (topFishRes.data || []).slice(0, 5).map((item) => ({
-      name: item.fish_name || item.name,
+      name: item.fish_name || item.name || item["batch__fish__name"],
       revenue: toNum(item.total_revenue ?? item.revenue),
+      profit: toNum(item.total_profit ?? item.profit),
+      weightSold: toNum(item.weight_sold ?? item.weight_sold_kg),
     })),
     recentOrders: (salesRes.data?.results || salesRes.data || []).map((s) => ({
       ...s,

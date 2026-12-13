@@ -23,14 +23,8 @@ export default function RevenueIntelligencePage() {
   const [loading, setLoading] = useState(true);
 
   // Filters State
-  const [dateRange, setDateRange] = useState("30d");
   const [planTier, setPlanTier] = useState("");
-  const [paymentStatus, setPaymentStatus] = useState("");
-  const [tenantStatus, setTenantStatus] = useState("");
   const [revenueRange, setRevenueRange] = useState("");
-  const [region, setRegion] = useState("");
-  const [subscriptionType, setSubscriptionType] = useState("");
-  const [lifecycleFilter, setLifecycleFilter] = useState("");
 
   // Drawer State
   const [selectedTenantId, setSelectedTenantId] = useState(null);
@@ -67,7 +61,7 @@ export default function RevenueIntelligencePage() {
   const handleRetryPayment = async (subId) => {
     try {
       await api.post(`/platform/enterprise/billing/failed/`, { action: 'retry', subscription_id: subId });
-      toast({ message: "Payment successfully retried" });
+      toast({ message: "Failed-payment status cleared. No charge was initiated." });
       loadData();
     } catch {
       toast({ message: "Retry operation failed", variant: "error" });
@@ -83,7 +77,7 @@ export default function RevenueIntelligencePage() {
         alert_type: "billing",
         audience: tenantId ? `tenant_${tenantId}` : "all"
       });
-      toast({ message: `Dunning Reminder sent via Email and SMS to ${tenantName}`, variant: "success" });
+      toast({ message: `Tenant notification sent to ${tenantName}`, variant: "success" });
     } catch {
       toast({ message: "Failed to dispatch dunning reminder notice", variant: "error" });
     }
@@ -100,6 +94,10 @@ export default function RevenueIntelligencePage() {
   };
 
   const handleCreateFinanceTicket = async (subId, tenantName, tenantId) => {
+    if (!tenantId) {
+      toast({ message: "Cannot create a ticket without a tenant ID.", variant: "error" });
+      return;
+    }
     try {
       await api.post('/support/tickets/', {
         subject: `Billing Audit: Failed collections for ${tenantName}`,
@@ -107,7 +105,7 @@ export default function RevenueIntelligencePage() {
         priority: 'high',
         severity: 'high',
         category: 'billing',
-        tenant_id: tenantId ? parseInt(tenantId, 10) : 1
+        tenant_id: parseInt(tenantId, 10)
       });
       toast({ message: `Mitigation support ticket created for ${tenantName}. Assigned to Billing.`, variant: "success" });
     } catch {
@@ -151,33 +149,35 @@ export default function RevenueIntelligencePage() {
         toast({ message: "Failed to resolve logs", variant: "error" });
       }
     } else {
-      toast({ message: `Triggered manual recovery protocol: ${actionKey} for ${tenantName}`, variant: "success" });
+      toast({ message: `Recovery action "${actionKey}" is not supported by the backend.`, variant: "warning" });
     }
   };
 
   const handleRetentionAction = async (actionKey, tenantName, tenantId) => {
     try {
-      if (actionKey === 'discount') {
+      if (actionKey === 'notify') {
         await api.post('/platform/notifications/broadcast/', {
-          title: "Promo Applied: 20% Retention Discount",
-          message: `FisherP Growth team has applied a 20% retention discount coupon code (RETENTION20) to your account.`,
+          title: "Subscription follow-up",
+          message: "Please review your subscription renewal and payment settings.",
           priority: "medium",
-          alert_type: "promotion",
+          alert_type: "billing",
           audience: `tenant_${tenantId}`
         });
-        toast({ message: `Coupon applied and discount notification sent to ${tenantName}`, variant: "success" });
+        toast({ message: `Subscription follow-up notification sent to ${tenantName}`, variant: "success" });
       } else if (actionKey === 'contact') {
+        if (!tenantId) {
+          toast({ message: "Cannot create a support ticket without a tenant ID.", variant: "error" });
+          return;
+        }
         await api.post('/support/tickets/', {
           subject: `Churn Prevention: Outbound Customer Success Contact - ${tenantName}`,
           description: `Outbound CSM ticket created for churn risk mitigation. Customer is flagged at risk. Please initiate contact call.`,
           priority: 'medium',
           severity: 'medium',
           category: 'technical',
-          tenant_id: tenantId ? parseInt(tenantId, 10) : 1
+          tenant_id: parseInt(tenantId, 10)
         });
         toast({ message: `Outbound Customer Success ticket created for ${tenantName}`, variant: "success" });
-      } else {
-        toast({ message: `Retention campaign action "${actionKey}" executed for ${tenantName}`, variant: "success" });
       }
     } catch {
       toast({ message: "Failed to process retention action", variant: "error" });
@@ -196,49 +196,15 @@ export default function RevenueIntelligencePage() {
     setDrawerOpen(true);
   };
 
-  const handleExport = (format) => {
-    toast({ message: `Ledger report exported successfully as ${format.toUpperCase()}`, variant: "success" });
-  };
-
-  const handleEmailReport = () => {
-    toast({ message: "Executive financial summary dispatched to directors", variant: "success" });
-  };
-
-  const handleLifecycleAction = (stageId, actionName) => {
-    toast({ message: `Triggered lifecycle action: ${actionName} for stage: ${stageId.toUpperCase()}`, variant: "success" });
-  };
-
-  const handleCardAction = async (actionId, cardId) => {
+  const handleCardAction = (actionId) => {
     if (actionId === 'breakdown') {
-      document.getElementById('revenue-charts')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (actionId === 'report') {
-      toast({ message: "Exporting executive MRR details as PDF. Check your downloads.", variant: "success" });
-    } else if (actionId === 'forecast' || actionId === 'compare') {
       document.getElementById('revenue-charts')?.scrollIntoView({ behavior: 'smooth' });
     } else if (actionId === 'ledger') {
       document.getElementById('revenue-ledger')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (actionId === 'retry_all') {
-      if (failedBilling.length === 0) {
-        toast({ message: "No failed payments in the queue to retry", variant: "warning" });
-        return;
-      }
-      toast({ message: `Initiating bulk retry for ${failedBilling.length} failed payments...`, variant: "info" });
-      try {
-        await Promise.all(failedBilling.map(bill => 
-          api.post(`/platform/enterprise/billing/failed/`, { action: 'retry', subscription_id: bill.id })
-        ));
-        toast({ message: "Bulk retry operation successfully completed!", variant: "success" });
-        loadData();
-      } catch {
-        toast({ message: "Bulk retry finished. Some gateway failures remain.", variant: "warning" });
-        loadData();
-      }
     } else if (actionId === 'queue') {
       document.getElementById('billing-queue')?.scrollIntoView({ behavior: 'smooth' });
     } else if (actionId === 'churn_analysis') {
       document.getElementById('churn-prediction')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (actionId === 'health_report') {
-      document.getElementById('finance-alerts')?.scrollIntoView({ behavior: 'smooth' });
     }
   };
 
@@ -253,49 +219,51 @@ export default function RevenueIntelligencePage() {
     );
   }
 
-  // Helper selectors for deterministic derived values
-  const getRegion = (id) => {
-    const regions = ['tamil_nadu', 'kerala', 'karnataka', 'andhra_pradesh'];
-    return regions[id % 4] || 'tamil_nadu';
-  };
-
-  const getSubType = (id) => (id % 2 === 0 ? 'annual' : 'monthly');
-
   // Frontend local filters
   const filteredLedger = tenantRevenue.filter(item => {
     if (planTier && item.tier !== planTier) return false;
-    if (lifecycleFilter && item.risk_level.toLowerCase() !== 'high' && lifecycleFilter === 'cancelled') return false; // Simulated lifecycle filters
     if (revenueRange) {
       if (revenueRange === 'under_25' && item.mrr >= 25000) return false;
       if (revenueRange === '25_50' && (item.mrr < 25000 || item.mrr > 50000)) return false;
       if (revenueRange === 'over_50' && item.mrr <= 50000) return false;
     }
-    if (region && getRegion(item.tenant_id) !== region) return false;
-    if (subscriptionType && getSubType(item.tenant_id) !== subscriptionType) return false;
     return true;
   });
+
+  const handleExport = () => {
+    if (!filteredLedger.length) {
+      toast({ message: "There are no tenant revenue rows to export.", variant: "warning" });
+      return;
+    }
+    const columns = [...new Set(filteredLedger.flatMap((item) => Object.keys(item)))];
+    const cell = (value) => {
+      const raw = String(value ?? "");
+      const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const csv = [
+      columns.map(cell).join(","),
+      ...filteredLedger.map((item) => columns.map((column) => cell(item[column])).join(",")),
+    ].join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "tenant-revenue.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+    toast({ message: "Filtered tenant revenue exported as CSV." });
+  };
 
   return (
     <div className="space-y-6 pb-20 max-w-[1600px] mx-auto custom-scrollbar">
       
       {/* Top Filter and Export Bar */}
       <RevenueFilters
-        dateRange={dateRange}
-        setDateRange={setDateRange}
         planTier={planTier}
         setPlanTier={setPlanTier}
-        paymentStatus={paymentStatus}
-        setPaymentStatus={setPaymentStatus}
-        tenantStatus={tenantStatus}
-        setTenantStatus={setTenantStatus}
         revenueRange={revenueRange}
         setRevenueRange={setRevenueRange}
-        region={region}
-        setRegion={setRegion}
-        subscriptionType={subscriptionType}
-        setSubscriptionType={setSubscriptionType}
         onExport={handleExport}
-        onEmailReport={handleEmailReport}
       />
 
       {/* KPI Cards */}
@@ -310,9 +278,6 @@ export default function RevenueIntelligencePage() {
       <div id="subscription-lifecycle">
         <SubscriptionLifecycle
           lifecycle={data?.subscription_overview}
-          activeFilter={lifecycleFilter}
-          onFilterChange={setLifecycleFilter}
-          onLifecycleAction={handleLifecycleAction}
         />
       </div>
 

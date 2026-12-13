@@ -54,6 +54,7 @@ class PaymentService:
             raise ValueError(f"Can only submit draft payments for approval.")
         
         payment.status = 'pending_approval'
+        payment.approval_status = 'pending'
         payment.submitted_for_approval_at = timezone.now()
         payment.save()
         
@@ -71,6 +72,7 @@ class PaymentService:
             raise ValueError(f"Payment is not pending approval.")
         
         payment.status = 'approved'
+        payment.approval_status = 'approved'
         payment.approved_at = timezone.now()
         payment.approved_by = user
         payment.save()
@@ -79,6 +81,29 @@ class PaymentService:
             payment=payment, action='status_changed', changed_by=user, 
             changes={'status': {'old': 'pending_approval', 'new': 'approved'}},
             reason="Finance manager approved payment"
+        )
+        return payment
+
+    @staticmethod
+    @transaction.atomic
+    def reject_payment(payment, user, reason=""):
+        if payment.status != 'pending_approval':
+            raise ValueError("Payment is not pending approval.")
+
+        old_status = payment.status
+        payment.status = 'draft'
+        payment.approval_status = 'rejected'
+        payment.save()
+
+        PaymentService._log_audit(
+            payment=payment,
+            action='status_changed',
+            changed_by=user,
+            changes={
+                'status': {'old': old_status, 'new': 'draft'},
+                'approval_status': {'old': 'pending', 'new': 'rejected'},
+            },
+            reason=reason or "Payment rejected",
         )
         return payment
 

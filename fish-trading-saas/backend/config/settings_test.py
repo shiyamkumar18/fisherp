@@ -10,17 +10,16 @@ Usage: set DJANGO_SETTINGS_MODULE=config.settings_test before running pytest,
 or use the pytest.ini DJANGO_SETTINGS_MODULE directive.
 """
 import os
+from django.core.exceptions import ImproperlyConfigured
 
-# Provide defaults for required env vars before importing base settings,
-# so tests can run without a .env file (e.g. in CI or fresh clones).
+# Provide test-only Django defaults. Database credentials must come from the
+# environment or an ignored local .env file.
 os.environ.setdefault(
     "SECRET_KEY",
     "django-insecure-test-only-not-for-production-change-this-before-deploying",
 )
 os.environ.setdefault("DEBUG", "True")
 os.environ.setdefault("DB_NAME", "fisherp_test")
-os.environ.setdefault("DB_USER", "fisherp_user")
-os.environ.setdefault("DB_PASSWORD", "fisherp_pass")
 os.environ.setdefault("DB_HOST", "localhost")
 os.environ.setdefault("DB_PORT", "5432")
 
@@ -29,6 +28,18 @@ from config.settings import *  # noqa: E402, F401, F403  # keep after env defaul
 # ---- Force safe test values regardless of .env contents ----
 DEBUG = True
 SECRET_KEY = os.environ["SECRET_KEY"]
+TEST_DB_NAME = os.getenv("TEST_DB_NAME", "test_fisherp_db").strip()
+TEST_DB_USER = os.getenv("TEST_DB_USER", "").strip()
+TEST_DB_PASSWORD = os.getenv("TEST_DB_PASSWORD", "")
+
+if not TEST_DB_USER or not TEST_DB_PASSWORD:
+    raise ImproperlyConfigured(
+        "Set TEST_DB_USER and TEST_DB_PASSWORD to an isolated test-only database role."
+    )
+if not TEST_DB_NAME or TEST_DB_NAME == os.getenv("DB_NAME"):
+    raise ImproperlyConfigured(
+        "TEST_DB_NAME must identify a database separate from DB_NAME."
+    )
 
 # Allow Django's test client host.
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
@@ -37,16 +48,24 @@ ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.environ["DB_NAME"],
-        "USER": os.environ["DB_USER"],
-        "PASSWORD": os.environ["DB_PASSWORD"],
+        "NAME": TEST_DB_NAME,
+        "USER": TEST_DB_USER,
+        "PASSWORD": TEST_DB_PASSWORD,
         "HOST": os.environ["DB_HOST"],
         "PORT": os.environ["DB_PORT"],
+        "TEST": {"NAME": TEST_DB_NAME},
         "CONN_MAX_AGE": 0,
         "OPTIONS": {
             "connect_timeout": 10,
             "application_name": "fisherp_test",
+            "sslmode": os.getenv("DB_SSLMODE", "disable"),
         },
+    }
+}
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "fisherp-test-cache",
     }
 }
 PASSWORD_HASHERS = [
@@ -60,7 +79,7 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticated",
     ],
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "saas_platform.accounts.custom_jwt.CustomJWTAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",

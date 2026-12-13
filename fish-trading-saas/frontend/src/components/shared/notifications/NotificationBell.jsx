@@ -3,7 +3,6 @@ import { Bell, CheckCircle2, MessageSquare, AlertTriangle, AlertCircle, Shopping
 import { api } from "@/services/core/apiClient";
 import { useNavigate } from "react-router-dom";
 import clsx from "clsx";
-import { safeObjectAccess } from "@/utils/security/safeAccess";
 import { sanitizeNavigationUrl } from "@/utils/security/safeNavigation";
 
 export default function NotificationBell() {
@@ -40,7 +39,7 @@ export default function NotificationBell() {
 
   const fetchUnreadCount = async () => {
     try {
-      const { data } = await api.get("/api/notifications/inbox/unread_count/");
+      const { data } = await api.get("/notifications/inbox/unread_count/");
       setUnreadCount(data.unread_count || 0);
     } catch (e) {
       console.error("Failed to fetch unread count", e);
@@ -49,8 +48,12 @@ export default function NotificationBell() {
 
   const fetchNotifications = async () => {
     try {
-      const { data } = await api.get("/api/notifications/inbox/");
-      setNotifications(data || []);
+      const { data } = await api.get("/notifications/inbox/");
+      const results = Array.isArray(data) ? data : data?.results;
+      if (!Array.isArray(results)) {
+        throw new Error("Unexpected notifications response");
+      }
+      setNotifications(results);
     } catch (e) {
       console.error("Failed to fetch notifications", e);
     }
@@ -58,7 +61,7 @@ export default function NotificationBell() {
 
   const markAsRead = async (id, action_url) => {
     try {
-      await api.post(`/api/notifications/inbox/${id}/mark_read/`);
+      await api.post(`/notifications/inbox/${id}/mark_read/`);
       setUnreadCount(prev => Math.max(0, prev - 1));
       setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
       setIsOpen(false);
@@ -72,7 +75,7 @@ export default function NotificationBell() {
 
   const markAllRead = async () => {
     try {
-      await api.post("/api/notifications/inbox/mark_all_read/");
+      await api.post("/notifications/inbox/mark_all_read/");
       setUnreadCount(0);
       setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
     } catch (e) {
@@ -101,7 +104,11 @@ export default function NotificationBell() {
   return (
     <div className="relative" ref={dropdownRef}>
       <button 
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
+        aria-label="Notifications"
+        aria-expanded={isOpen}
+        aria-controls="notification-list"
         className="relative p-2 rounded-full hover:bg-surfaceHover transition-colors focus:outline-none"
       >
         <Bell size={20} className="text-textSecondary" />
@@ -123,7 +130,7 @@ export default function NotificationBell() {
             )}
           </div>
           
-          <div className="overflow-y-auto flex-1">
+          <div id="notification-list" className="overflow-y-auto flex-1">
             {notifications.length === 0 ? (
               <div className="p-8 text-center flex flex-col items-center justify-center">
                 <CheckCircle2 size={32} className="text-border mb-3" />
@@ -133,13 +140,15 @@ export default function NotificationBell() {
             ) : (
               <div className="divide-y divide-border">
                 {notifications.map(notif => (
-                  <div 
+                  <button
+                    type="button"
                     key={notif.id} 
                     onClick={() => markAsRead(notif.id, notif.action_url)}
                     className={clsx(
-                      "p-4 cursor-pointer transition-colors flex gap-3 items-start group",
+                      "w-full p-4 text-left cursor-pointer transition-colors flex gap-3 items-start group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
                       notif.is_read ? "bg-surface hover:bg-surfaceHover" : "bg-primary/5 hover:bg-primary/10"
                     )}
+                    aria-label={`Open notification: ${notif.title}`}
                   >
                     <div className="mt-1 shrink-0 bg-surface border border-border p-1.5 rounded-md shadow-sm">
                       {getIcon(notif.icon, notif.priority)}
@@ -158,16 +167,14 @@ export default function NotificationBell() {
                     {!notif.is_read && (
                       <div className="w-2 h-2 rounded-full bg-primary shrink-0 mt-2 shadow-[0_0_8px_rgba(59,130,246,0.5)]"></div>
                     )}
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
           </div>
           
           <div className="p-2 border-t border-border bg-surfaceHover text-center">
-            <button className="text-xs font-bold text-textSecondary hover:text-primary w-full py-2">
-              View All Notifications
-            </button>
+            <p className="text-xs text-textSecondary py-2">Showing recent notifications</p>
           </div>
         </div>
       )}

@@ -61,6 +61,15 @@ CACHES = {
 SESSION_ENGINE = "django.contrib.sessions.backends.cache"
 SESSION_CACHE_ALIAS = "default"
 
+# Set browser origins explicitly for each deployment environment.
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "CSRF_TRUSTED_ORIGINS", ",".join(CSRF_TRUSTED_ORIGINS)
+    ).split(",")
+    if origin.strip()
+]
+
 # =========================
 # SECURITY (production-only overrides)
 # =========================
@@ -76,61 +85,37 @@ SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 
 # =========================
-# LOGGING  (structured JSON to file for production)
+# Structured logging to container stdout
 # =========================
-from pathlib import Path  # noqa: E402
-
-_BASE_DIR = Path(__file__).resolve().parent.parent
-_LOG_DIR = _BASE_DIR / "logs"
-_LOG_DIR.mkdir(exist_ok=True)
-
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
         "json": {
-            "()": "pythonjsonlogger.jsonlogger.JsonFormatter",
+            "()": "pythonjsonlogger.json.JsonFormatter",
             "format": "%(asctime)s %(name)s %(levelname)s %(message)s",
-        },
-        "verbose": {
-            "format": "{levelname} {asctime} {module} {process:d} {thread:d} {message}",
-            "style": "{",
         },
     },
     "handlers": {
-        "file": {
-            "level": "INFO",
-            "class": "logging.handlers.RotatingFileHandler",
-            "filename": str(_LOG_DIR / "django.log"),
-            "maxBytes": 1024 * 1024 * 10,  # 10 MB
-            "backupCount": 10,
-            "formatter": "json",
-        },
         "console": {
-            "level": "WARNING",
+            "level": "INFO",
             "class": "logging.StreamHandler",
-            "formatter": "verbose",
+            "stream": "ext://sys.stdout",
+            "formatter": "json",
         },
     },
     "root": {
-        "handlers": ["file", "console"],
+        "handlers": ["console"],
         "level": "INFO",
     },
     "loggers": {
-        "django.db.backends": {
-            # Log slow queries (>1 s) – requires DEBUG=True in Django, so this
-            # captures queries that go over the threshold via a custom filter.
-            "handlers": ["file"],
-            "level": "WARNING",
-            "propagate": False,
-        },
         "django.security": {
-            "handlers": ["file", "console"],
+            "handlers": ["console"],
             "level": "INFO",
             "propagate": False,
         },
         "django.request": {
-            "handlers": ["file"],
+            "handlers": ["console"],
             "level": "ERROR",
             "propagate": True,
         },

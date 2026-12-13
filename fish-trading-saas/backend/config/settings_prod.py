@@ -63,14 +63,16 @@ DATABASES = {
         "PASSWORD": os.environ["DB_PASSWORD"],
         "HOST": os.environ["DB_HOST"],
         "PORT": os.getenv("DB_PORT", "5432"),
-        "CONN_MAX_AGE": 600,
+        "CONN_MAX_AGE": int(os.getenv("DB_CONN_MAX_AGE", "0")),
         "OPTIONS": {
             "connect_timeout": 10,
             "application_name": "fisherp",
-            "sslmode": os.getenv("DB_SSLMODE", "require"),
+            "sslmode": os.getenv("DB_SSLMODE", "disable"),
         },
     }
 }
+if os.getenv("USE_PGBOUNCER", "").strip().lower() in {"1", "true", "yes"}:
+    DATABASES["default"]["CONN_MAX_AGE"] = 0
 
 # -------------------------
 # CORS: explicit domain whitelist only
@@ -86,6 +88,14 @@ if not CORS_ALLOWED_ORIGINS:
     raise RuntimeError(
         "CORS_ALLOWED_ORIGINS environment variable must list at least one allowed origin."
     )
+
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "CSRF_TRUSTED_ORIGINS", ",".join(CSRF_TRUSTED_ORIGINS)
+    ).split(",")
+    if origin.strip()
+]
 
 # -------------------------
 # Strict rate limiting for production
@@ -137,22 +147,19 @@ SERVER_EMAIL = os.getenv("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
 
 _sentry_dsn = os.getenv("SENTRY_DSN")
 if _sentry_dsn:
-    try:
-        import sentry_sdk
-        from sentry_sdk.integrations.django import DjangoIntegration
+    import sentry_sdk
+    from sentry_sdk.integrations.django import DjangoIntegration
 
-        sentry_sdk.init(
-            dsn=_sentry_dsn,
-            integrations=[DjangoIntegration()],
-            traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.05")),
-            send_default_pii=False,
-            environment="production",
-        )
-    except ImportError:
-        pass  # sentry-sdk not installed — skip silently
+    sentry_sdk.init(
+        dsn=_sentry_dsn,
+        integrations=[DjangoIntegration()],
+        traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.05")),
+        send_default_pii=False,
+        environment="production",
+    )
 
 # -------------------------
-# Structured logging for production
+# Structured logging to container stdout
 # -------------------------
 
 LOGGING = {  # type: ignore[assignment]
@@ -172,42 +179,27 @@ LOGGING = {  # type: ignore[assignment]
         "console": {
             "level": "INFO",
             "class": "logging.StreamHandler",
-            "formatter": "verbose",
-        },
-        "file": {
-            "level": "INFO",
-            "class": "logging.handlers.RotatingFileHandler",
-            "filename": str(BASE_DIR / "logs/django.log"),  # noqa: F405
-            "maxBytes": 1024 * 1024 * 10,  # 10 MB
-            "backupCount": 10,
-            "formatter": "verbose",
-        },
-        "security_file": {
-            "level": "INFO",
-            "class": "logging.handlers.RotatingFileHandler",
-            "filename": str(BASE_DIR / "logs/security.log"),  # noqa: F405
-            "maxBytes": 1024 * 1024 * 10,  # 10 MB
-            "backupCount": 10,
-            "formatter": "verbose",
+            "stream": "ext://sys.stdout",
+            "formatter": "json",
         },
     },
     "root": {
-        "handlers": ["console", "file"],
+        "handlers": ["console"],
         "level": "INFO",
     },
     "loggers": {
         "django.security": {
-            "handlers": ["security_file", "console"],
+            "handlers": ["console"],
             "level": "INFO",
             "propagate": False,
         },
         "django.request": {
-            "handlers": ["file", "console"],
+            "handlers": ["console"],
             "level": "ERROR",
             "propagate": False,
         },
         "accounts.auth": {
-            "handlers": ["security_file", "console"],
+            "handlers": ["console"],
             "level": "INFO",
             "propagate": False,
         },

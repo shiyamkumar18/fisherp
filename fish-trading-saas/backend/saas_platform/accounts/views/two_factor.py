@@ -1,11 +1,29 @@
 # accounts/views/two_factor.py
 
-from rest_framework import permissions, status
+from rest_framework import permissions, status, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from drf_spectacular.utils import extend_schema, OpenApiTypes
 from django.contrib.auth import get_user_model
+from django.utils import timezone
+from saas_platform.accounts.models_audit import AuditLog
+from saas_platform.accounts.throttles import LoginThrottle
+from saas_platform.accounts.two_factor_auth import verify_two_factor_challenge
+import pyotp
 
 User = get_user_model()
+
+class TwoFactorLoginVerifyRequestSerializer(serializers.Serializer):
+    challenge_token = serializers.CharField()
+    code = serializers.RegexField(r"^\d{6}$")
+
+
+class TwoFactorCodeRequestSerializer(serializers.Serializer):
+    code = serializers.RegexField(r"^\d{6}$")
+
+
+class TwoFactorDisableRequestSerializer(serializers.Serializer):
+    password = serializers.CharField()
 
 
 class TwoFactorSetupView(APIView):
@@ -14,6 +32,7 @@ class TwoFactorSetupView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
     def post(self, request):
         user = request.user
 
@@ -49,6 +68,10 @@ class TwoFactorVerifyView(APIView):
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        request=TwoFactorCodeRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         user = request.user
         code = request.data.get('code', '').strip()
@@ -71,21 +94,17 @@ class TwoFactorVerifyView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        try:
-            import pyotp
-            totp = pyotp.TOTP(user.two_factor_secret)
+        if not code.isdigit() or len(code) != 6:
+            return Response(
+                {'error': 'Code must be 6 digits'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
-            if not totp.verify(code, valid_window=1):
-                return Response(
-                    {'error': 'Invalid code'},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-        except ImportError:
-            if len(code) != 6 or not code.isdigit():
-                return Response(
-                    {'error': 'Code must be 6 digits'},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+        if not pyotp.TOTP(user.two_factor_secret).verify(code, valid_window=1):
+            return Response(
+                {'error': 'Invalid code'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         user.two_factor_enabled = True
         user.save(update_fields=['two_factor_enabled'])
@@ -98,12 +117,65 @@ class TwoFactorVerifyView(APIView):
         }, status=status.HTTP_200_OK)
 
 
+class TwoFactorLoginVerifyView(APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [LoginThrottle]
+
+    @extend_schema(
+        request=TwoFactorLoginVerifyRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        challenge_token = str(request.data.get("challenge_token") or "").strip()
+        code = str(request.data.get("code") or "").strip()
+        if not challenge_token or len(code) != 6 or not code.isdigit():
+            return Response(
+                {"error": "A challenge token and 6-digit authenticator code are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = verify_two_factor_challenge(challenge_token, code)
+        if user is None:
+            return Response(
+                {"error": "The challenge is invalid, expired, or the code is incorrect."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        user.last_login = timezone.now()
+        user.save(update_fields=["last_login"])
+        AuditLog.log_login(
+            user=user,
+            ip_address=request.META.get("REMOTE_ADDR"),
+            user_agent=request.META.get("HTTP_USER_AGENT", "")[:500],
+        )
+
+        from .auth import _build_auth_response
+
+        redirect_url = (
+            "/platform/dashboard.html"
+            if user.is_platform_user or user.is_platform_maintainer
+            else "/dashboard.html"
+        )
+        return Response(
+            _build_auth_response(
+                user,
+                redirect_url=redirect_url,
+                mfa_verified=True,
+            ),
+            status=status.HTTP_200_OK,
+        )
+
+
 class TwoFactorDisableView(APIView):
     """
     Disable Two-Factor Authentication.
     """
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        request=TwoFactorDisableRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         user = request.user
         password = request.data.get('password', '')

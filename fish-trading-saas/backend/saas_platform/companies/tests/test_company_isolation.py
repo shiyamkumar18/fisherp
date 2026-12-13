@@ -61,6 +61,13 @@ class TestCompanyModel:
         assert company.name == "Test Company"
         assert company.slug == "test-co"
 
+    def test_company_generates_a_unique_slug_when_omitted(self):
+        first = Company.objects.create(name="Fresh Fish Traders")
+        second = Company.objects.create(name="Fresh Fish Traders")
+
+        assert first.slug == "fresh-fish-traders"
+        assert second.slug == "fresh-fish-traders-2"
+
     def test_company_slug_is_unique(self):
         from django.db import IntegrityError
         Company.objects.create(slug="unique-co", name="Unique Co", is_active=True)

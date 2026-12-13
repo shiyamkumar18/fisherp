@@ -8,9 +8,15 @@ set -e
 # ---------------------------------------------------------------------------
 # Wait for PostgreSQL to be ready (if DB_HOST is set)
 # ---------------------------------------------------------------------------
-if [ -n "$DB_HOST" ]; then
-    echo "[entrypoint] Waiting for PostgreSQL at $DB_HOST:${DB_PORT:-5432}..."
+if [ -n "${DB_HOST:-}" ]; then
+    echo "[entrypoint] Waiting for PostgreSQL..."
+    attempts=0
     until pg_isready -h "$DB_HOST" -p "${DB_PORT:-5432}" -U "${DB_USER:-postgres}" -q; do
+        attempts=$((attempts + 1))
+        if [ "$attempts" -ge 120 ]; then
+            echo "[entrypoint] PostgreSQL did not become ready after 120 attempts." >&2
+            exit 1
+        fi
         echo "[entrypoint] PostgreSQL not ready – retrying in 2 s..."
         sleep 2
     done
@@ -18,41 +24,19 @@ if [ -n "$DB_HOST" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Wait for Redis to be ready (if REDIS_URL is set)
-# Use redis-cli -u to avoid fragile URL parsing (handles missing port safely).
+# Run migrations and collect static files once in the dedicated migration
+# service. The development web service keeps its convenient local startup flow.
 # ---------------------------------------------------------------------------
-if [ -n "$REDIS_URL" ]; then
-    echo "[entrypoint] Waiting for Redis at $REDIS_URL..."
-    until redis-cli -u "$REDIS_URL" ping > /dev/null 2>&1; do
-        echo "[entrypoint] Redis not ready – retrying in 2 s..."
-        sleep 2
-    done
-    echo "[entrypoint] Redis is ready."
-fi
-
-# ---------------------------------------------------------------------------
-# Run database migrations and collect static files.
-# Gated to the "web" role to prevent race conditions in multi-replica and
-# multi-service setups (celery/celery-beat share the same image).
-# ---------------------------------------------------------------------------
-if [ "${APP_ROLE:-web}" = "web" ]; then
+if [ "${APP_ROLE:-web}" = "migrate" ] || {
+    [ "${APP_ROLE:-web}" = "web" ] && [ "${DEBUG:-False}" = "True" ];
+}; then
     echo "[entrypoint] Running database migrations..."
     python manage.py migrate --noinput
 
-    echo "[entrypoint] Collecting static files..."
-    python manage.py collectstatic --noinput
-fi
-
-# ---------------------------------------------------------------------------
-# Create default superuser from environment variables (first deploy only)
-# ---------------------------------------------------------------------------
-if [ -n "$DJANGO_SUPERUSER_USERNAME" ] && [ -n "$DJANGO_SUPERUSER_EMAIL" ] && [ -n "$DJANGO_SUPERUSER_PASSWORD" ]; then
-    echo "[entrypoint] Creating superuser '$DJANGO_SUPERUSER_USERNAME' (if not already present)..."
-    python manage.py createsuperuser \
-        --noinput \
-        --username "$DJANGO_SUPERUSER_USERNAME" \
-        --email    "$DJANGO_SUPERUSER_EMAIL" \
-        2>/dev/null || echo "[entrypoint] Superuser already exists – skipping."
+    if [ "${APP_ROLE:-web}" = "migrate" ]; then
+        echo "[entrypoint] Collecting static files..."
+        python manage.py collectstatic --noinput
+    fi
 fi
 
 # ---------------------------------------------------------------------------

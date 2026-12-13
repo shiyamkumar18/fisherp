@@ -17,9 +17,9 @@ comm==0.2.3
 debugpy==1.8.17
 decorator==5.2.1
 defusedxml==0.7.1
-Django>=5.0,<7.0
+Django==6.0.2
 django-cors-headers==4.9.0
-django-filter>=2.4.0
+django-filter==26.2
 djangorestframework==3.16.1
 djangorestframework_simplejwt==5.5.1
 djangorestframework-ratelimit==1.0.0
@@ -112,6 +112,7 @@ webcolors==25.10.0
 webencodings==0.5.1
 websocket-client==1.9.0
 celery[redis]==5.4.0
+kombu==5.4.2
 redis==5.0.8
 gunicorn==22.0.0
 cryptography==48.0.0

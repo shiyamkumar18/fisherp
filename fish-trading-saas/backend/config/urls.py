@@ -52,7 +52,7 @@ urlpatterns = [
     # Platform users: /platform/login/
     path("platform/login/", PlatformLoginView.as_view(), name="platform-login"),
 
-    path("register/", TenantRegisterView.as_view(), name="register"),
+    path("register/", serve_spa_index, name="register"),
 
     # Dashboard admin (analytics)
     path("dashboard/", dashboard_site.urls),

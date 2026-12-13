@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { UploadCloud, FileText, CheckCircle, X, RotateCw, AlertTriangle, ShieldCheck, Film, Music } from 'lucide-react';
+import { UploadCloud, FileText, X, Film, Music } from 'lucide-react';
 import clsx from 'clsx';
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB
@@ -24,7 +24,7 @@ export function AttachmentUploader({ files, setFiles }) {
   };
 
   const validateAndAddFile = (file) => {
-    if (!SUPPORTED_TYPES.includes(file.type) && !file.name.endsWith('.log')) {
+    if (!SUPPORTED_TYPES.includes(file.type) && !file.name.toLowerCase().endsWith('.log')) {
       alert(`Unsupported file type: ${file.name}`);
       return;
     }
@@ -33,57 +33,18 @@ export function AttachmentUploader({ files, setFiles }) {
       return;
     }
 
-    const fileId = Math.random().toString(36).substring(2, 9);
+    const fileId = crypto.randomUUID();
     const newFile = {
       id: fileId,
       name: file.name,
       size: file.size,
       type: file.type,
-      progress: 0,
-      status: 'uploading', // uploading, scanning, completed, failed
-      virusScan: 'pending', // pending, scanning, secure, failed
+      status: 'selected',
       nativeFile: file,
       previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null
     };
 
     setFiles(prev => [...prev, newFile]);
-    simulateUpload(fileId);
-  };
-
-  const simulateUpload = (id) => {
-    let progress = 0;
-    const interval = setInterval(() => {
-      progress += Math.floor(Math.random() * 25) + 10;
-      if (progress >= 100) {
-        progress = 100;
-        clearInterval(interval);
-        setFiles(prev => prev.map(f => {
-          if (f.id === id) {
-            simulateVirusScan(id);
-            return { ...f, progress: 100, status: 'scanning' };
-          }
-          return f;
-        }));
-      } else {
-        setFiles(prev => prev.map(f => {
-          if (f.id === id) {
-            return { ...f, progress };
-          }
-          return f;
-        }));
-      }
-    }, 300);
-  };
-
-  const simulateVirusScan = (id) => {
-    setTimeout(() => {
-      setFiles(prev => prev.map(f => {
-        if (f.id === id) {
-          return { ...f, status: 'completed', virusScan: 'secure' };
-        }
-        return f;
-      }));
-    }, 1000);
   };
 
   const handleDrop = (e) => {
@@ -109,16 +70,6 @@ export function AttachmentUploader({ files, setFiles }) {
       }
       return prev.filter(f => f.id !== id);
     });
-  };
-
-  const retryUpload = (id) => {
-    setFiles(prev => prev.map(f => {
-      if (f.id === id) {
-        return { ...f, progress: 0, status: 'uploading', virusScan: 'pending' };
-      }
-      return f;
-    }));
-    simulateUpload(id);
   };
 
   const getFileIcon = (type, name) => {
@@ -151,6 +102,15 @@ export function AttachmentUploader({ files, setFiles }) {
         onDragLeave={handleDrag}
         onDrop={handleDrop}
         onClick={() => fileInputRef.current.click()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
+        role="button"
+        tabIndex={0}
+        aria-label="Select support attachment files"
         className={clsx(
           "w-full h-32 border-2 border-dashed rounded-xl flex flex-col items-center justify-center gap-2 cursor-pointer transition-all bg-white/[0.01]",
           dragActive 
@@ -164,6 +124,7 @@ export function AttachmentUploader({ files, setFiles }) {
           multiple
           className="hidden"
           onChange={handleFileChange}
+          aria-label="Select support attachment files"
           accept=".png,.jpg,.jpeg,.pdf,.csv,.zip,.json,.log,.mp4,.mp3"
         />
         <UploadCloud className="w-8 h-8 text-slate-500" />
@@ -173,6 +134,9 @@ export function AttachmentUploader({ files, setFiles }) {
           </p>
           <p className="text-[10px] text-slate-500 mt-1">
             PNG, JPG, PDF, CSV, ZIP, JSON, LOG, MP4, MP3 (Max 25MB)
+          </p>
+          <p className="text-[10px] text-amber-400 mt-1">
+            Files stay local and are not uploaded or attached to the support ticket.
           </p>
         </div>
       </div>
@@ -188,7 +152,7 @@ export function AttachmentUploader({ files, setFiles }) {
               {/* Thumbnail / Icon */}
               <div className="w-10 h-10 rounded-lg bg-black/40 border border-white/10 overflow-hidden flex items-center justify-center shrink-0">
                 {file.previewUrl ? (
-                  <img src={file.previewUrl} alt="preview" className="w-full h-full object-cover" />
+                  <img src={file.previewUrl} alt={file.name} className="w-full h-full object-cover" />
                 ) : (
                   getFileIcon(file.type, file.name)
                 )}
@@ -201,6 +165,7 @@ export function AttachmentUploader({ files, setFiles }) {
                   <button 
                     type="button" 
                     onClick={(e) => { e.stopPropagation(); removeFile(file.id); }}
+                    aria-label={`Remove ${file.name}`}
                     className="text-slate-500 hover:text-slate-300 p-0.5 rounded transition-colors"
                   >
                     <X size={12} />
@@ -209,24 +174,8 @@ export function AttachmentUploader({ files, setFiles }) {
                 
                 <p className="text-[10px] text-slate-500 flex items-center gap-2">
                   <span>{formatSize(file.size)}</span>
-                  {file.status === 'uploading' && <span className="text-indigo-400">Uploading {file.progress}%</span>}
-                  {file.status === 'scanning' && <span className="text-amber-400 animate-pulse">Virus scanning...</span>}
-                  {file.status === 'completed' && (
-                    <span className="text-emerald-400 flex items-center gap-0.5">
-                      <ShieldCheck size={10} /> Secure
-                    </span>
-                  )}
+                  <span className="text-amber-400">Selected locally; not uploaded</span>
                 </p>
-
-                {/* Progress bar */}
-                {file.status === 'uploading' && (
-                  <div className="w-full bg-slate-800 h-1 rounded-full overflow-hidden">
-                    <div 
-                      className="bg-indigo-500 h-full transition-all duration-300"
-                      style={{ width: `${file.progress}%` }}
-                    />
-                  </div>
-                )}
               </div>
             </div>
           ))}

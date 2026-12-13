@@ -6,6 +6,7 @@ class ImpersonationLogManager(models.Manager):
     """Manager helpers for creating auditable impersonation sessions."""
 
     def log_impersonation_start(self, platform_user, tenant, reason, ip_address=None, user_agent="", **kwargs):
+        audit_session_key = kwargs.pop("session_key", "")
         log = self.create(
             platform_user=platform_user,
             tenant=tenant,
@@ -20,6 +21,7 @@ class ImpersonationLogManager(models.Manager):
             reason=reason,
             ip_address=ip_address,
             user_agent=user_agent,
+            session_key=audit_session_key,
         )
         return log
 

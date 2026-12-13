@@ -2,17 +2,24 @@
 Multi-Identifier Authentication System
 Supports login via: Email, Phone, or Company Name
 """
-from rest_framework import status
+from rest_framework import status, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
+from drf_spectacular.utils import extend_schema, OpenApiTypes
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from django.db.models import Q
 from saas_platform.companies.models import Company
 from ..utils import get_client_ip, check_failed_login_attempts, record_failed_login
+from ..throttles import LoginThrottle
+from ..two_factor_auth import create_two_factor_challenge
 
 User = get_user_model()
+
+class MultiIdentifierLoginRequestSerializer(serializers.Serializer):
+    identifier = serializers.CharField()
+    password = serializers.CharField()
 
 
 def detect_identifier_type(identifier):
@@ -98,7 +105,12 @@ class MultiIdentifierLoginView(APIView):
     }
     """
     permission_classes = [AllowAny]
+    throttle_classes = [LoginThrottle]
 
+    @extend_schema(
+        request=MultiIdentifierLoginRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         """Handle login with multi-identifier support"""
         identifier = request.data.get('identifier', '').strip()
@@ -180,6 +192,9 @@ class MultiIdentifierLoginView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
+        if user.two_factor_enabled:
+            return Response(create_two_factor_challenge(user), status=status.HTTP_200_OK)
+
         # Update last login tracking
         user.last_login = timezone.now()
         user.last_login_ip = get_client_ip(request)
@@ -212,6 +227,7 @@ class MultiIdentifierLoginView(APIView):
         refresh.payload['company_slug'] = user.company.slug if user.company else None
         refresh.payload['role'] = user.role
         refresh.payload['is_platform_user'] = user.is_platform_user
+        refresh.payload['mfa_verified'] = False
         
         access = refresh.access_token
         access.payload['phone'] = user.phone
@@ -219,6 +235,7 @@ class MultiIdentifierLoginView(APIView):
         access.payload['company_slug'] = user.company.slug if user.company else None
         access.payload['role'] = user.role
         access.payload['is_platform_user'] = user.is_platform_user
+        access.payload['mfa_verified'] = False
         
         return {
             'access': str(access),
@@ -422,9 +439,6 @@ class SendOTPView(APIView):
         # Send SMS (commented for now - implement with Twilio/AWS SNS)
         # send_sms(user.phone, f"Your FisherP OTP: {otp}")
         
-        # For demo purposes, log OTP
-        print(f"[DEMO] OTP for {user.phone}: {otp}")
-        
         return Response({
             'message': f'OTP sent to {user.phone}',
             'phone_masked': user.phone[-4:].rjust(len(user.phone), '*')
@@ -461,6 +475,9 @@ class VerifyOTPView(APIView):
         
         # OTP verified - clear it and login user
         del request.session[f'otp_{user.id}']
+
+        if user.two_factor_enabled:
+            return Response(create_two_factor_challenge(user), status=status.HTTP_200_OK)
         
         # Generate JWT tokens
         from rest_framework_simplejwt.tokens import RefreshToken

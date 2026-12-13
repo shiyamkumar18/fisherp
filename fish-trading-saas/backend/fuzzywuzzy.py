@@ -3,6 +3,20 @@ import difflib
 
 class Fuzz:
     @staticmethod
+    def token_sort_ratio(s1, s2):
+        if not s1 or not s2:
+            return 0
+
+        def normalize(value):
+            return ' '.join(sorted(re.findall(r'\w+', str(value).lower())))
+
+        first = normalize(s1)
+        second = normalize(s2)
+        if not first or not second:
+            return 0
+        return int(difflib.SequenceMatcher(None, first, second).ratio() * 100)
+
+    @staticmethod
     def token_set_ratio(s1, s2):
         if not s1 or not s2:
             return 0

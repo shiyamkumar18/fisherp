@@ -56,3 +56,4 @@ class StockMovement(models.Model):
                 self.company_id = self.tenant.company_id
             else:
                 raise ValidationError({'company': 'Company is required.'})
+        super().save(*args, **kwargs)

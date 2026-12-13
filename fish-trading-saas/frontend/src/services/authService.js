@@ -35,6 +35,21 @@
 
 import { apiClient } from "@/services/apiClient";
 
+const toSession = (data) => ({
+  access: data.access,
+  refresh: data.refresh,
+  user: {
+    id: data.user_id || data.user?.id,
+    email: data.email || data.user?.email,
+    username: data.username || data.user?.username,
+    role: data.role === "platform_maintainer"
+      ? "platform_operator"
+      : data.role || data.user?.role || "customer",
+    company_name: data.company_name || data.user?.company?.name || null,
+    tenant_slug: data.tenant_slug || data.user?.company?.slug || null,
+  },
+});
+
 export const loginUser = async ({ email, password, company_name }) => {
   // The unified endpoint expects 'email' or 'username' in the body
   const body = { email, password };
@@ -45,23 +60,29 @@ export const loginUser = async ({ email, password, company_name }) => {
   const response = await apiClient.post("/auth/login/", body);
   const data = response.data;
 
-  return {
-    access: data.access,
-    refresh: data.refresh,
-    user: {
-      id: data.user_id || data.user?.id,
-      email: data.email || data.user?.email,
-      username: data.username || data.user?.username,
-      role: data.role || data.user?.role || "customer",
-      company_name: data.company_name || data.user?.company?.name || null,
-      tenant_slug: data.tenant_slug || data.user?.company?.slug || null,
-    },
-  };
+  if (data.requires_2fa) {
+    return {
+      requiresTwoFactor: true,
+      challengeToken: data.challenge_token,
+    };
+  }
+
+  return toSession(data);
 };
 
-export const logoutUser = async () => {
+export const verifyTwoFactorLogin = async (challengeToken, code) => {
+  const response = await apiClient.post("/auth/2fa/login/verify/", {
+    challenge_token: challengeToken,
+    code,
+  });
+  return toSession(response.data);
+};
+
+export const logoutUser = async (refresh) => {
+  if (!refresh) return;
+
   try {
-    await apiClient.post("/auth/logout/");
+    await apiClient.post("/auth/logout/", { refresh });
   } catch {
     // Ignore logout API failures and clear local session regardless.
   }

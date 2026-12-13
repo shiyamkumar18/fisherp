@@ -9,15 +9,10 @@ import Skeleton from "@/components/ui/skeleton";
 import Input from "@/components/ui/input";
 import Button from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { useAuthStore } from "@/store/authStore";
 import { useToast } from "@/components/shared/toast-provider";
 import { platformService } from "@/services/platformService";
 import { PlatformKpiCard } from "../kpi/PlatformKpiCard";
-import { PlatformMrrChart } from "../charts/PlatformMrrChart";
-import { PlatformFunnelChart } from "../charts/PlatformFunnelChart";
 import { PlatformMixChart } from "../charts/PlatformMixChart";
-import { PlatformTrafficChart } from "../charts/PlatformTrafficChart";
-import { generateMockFunnel, generateMockMrrTrend } from "@/utils/platform-mocks";
 
 const formatINR = (n) =>
   new Intl.NumberFormat("en-IN", {
@@ -28,7 +23,6 @@ const formatINR = (n) =>
 
 export function PlatformOperatorDashboard() {
   const { push } = useToast();
-  const setImpersonation = useAuthStore((s) => s.setImpersonation);
   const [activeTab, setActiveTab] = useState("overview");
 
   // Overview stats state
@@ -134,6 +128,10 @@ export function PlatformOperatorDashboard() {
       setModalError("Please specify a reason for this administrative audit log.");
       return;
     }
+    if (modalAction === "impersonate" && actionReason.trim().length < 10) {
+      setModalError("Please provide an impersonation reason of at least 10 characters.");
+      return;
+    }
     setModalLoading(true);
     setModalError("");
     try {
@@ -144,10 +142,9 @@ export function PlatformOperatorDashboard() {
         const res = await platformService.extendSubscription(selectedTenant.id, extensionDays, actionReason);
         push({ message: `Successfully extended subscription until ${new Date(res.new_expiry_date).toLocaleDateString()}.` });
       } else if (modalAction === "impersonate") {
-        const res = await platformService.impersonateTenant(selectedTenant.slug || selectedTenant.id, actionReason);
-        setImpersonation(res);
-        push({ message: `Impersonation started for ${res.tenant_name}. Redirecting...` });
-        window.location.reload();
+        const res = await platformService.startTenantImpersonation(selectedTenant.id, actionReason);
+        push({ message: `Impersonation started for ${res.tenant?.name || selectedTenant.name}. Redirecting...` });
+        window.location.href = "/dashboard";
         return;
       }
       setSelectedTenant(null);
@@ -233,7 +230,6 @@ export function PlatformOperatorDashboard() {
                     title="Monthly Recurring Revenue"
                     mainValue={formatINR(overview.mrr)}
                     icon={DollarSign}
-                    trend={overview.churn_rate ? 14.2 : 0}
                     trendLabel={`${formatINR(overview.yearly_projection)} annualized`}
                     severity="healthy"
                   />
@@ -260,10 +256,10 @@ export function PlatformOperatorDashboard() {
                   />
                   <PlatformKpiCard
                     title="Security Alerts"
-                    mainValue={0}
-                    subtext="Suspicious Activities"
+                    mainValue="—"
+                    subtext="Not provided by the API"
                     icon={Shield}
-                    severity="healthy"
+                    severity="info"
                   />
                 </div>
 
@@ -273,8 +269,8 @@ export function PlatformOperatorDashboard() {
                   <Card className="lg:col-span-2 flex flex-col">
                     <div className="mb-4 flex items-center justify-between">
                       <div>
-                        <h3 className="text-base font-bold text-textPrimary">Live Tenant Health</h3>
-                        <p className="text-xs text-textSecondary">Real-time monitoring of tenant workspaces.</p>
+                        <h3 className="text-base font-bold text-textPrimary">Recent Tenants</h3>
+                        <p className="text-xs text-textSecondary">Latest signups and their subscription status.</p>
                       </div>
                       <Button variant="outline" size="sm" className="h-8 text-[11px]" onClick={() => setActiveTab("tenants")}>View All Tenants</Button>
                     </div>
@@ -283,16 +279,20 @@ export function PlatformOperatorDashboard() {
                         <thead>
                           <tr className="border-b border-border text-left text-[11px] font-extrabold uppercase tracking-wider text-textSecondary/70">
                             <th className="pb-3 pr-4">Tenant</th>
-                            <th className="pb-3 pr-4">Tier</th>
-                            <th className="pb-3 pr-4">Health</th>
-                            <th className="pb-3 pr-4">Last Active</th>
+                            <th className="pb-3 pr-4">Subscription</th>
+                            <th className="pb-3 pr-4">Status</th>
+                            <th className="pb-3 pr-4">Created</th>
                             <th className="pb-3 text-right">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/40">
                           {overview.recent_signups && overview.recent_signups.slice(0, 6).map((company, idx) => {
-                            const riskLevel = idx === 1 ? "Critical" : idx === 3 ? "Warning" : "Healthy";
-                            const riskTheme = riskLevel === "Critical" ? "text-danger bg-danger/10 border-danger/20" : riskLevel === "Warning" ? "text-warning bg-warning/10 border-warning/20" : "text-success bg-success/10 border-success/20";
+                            const status = company.subscription_status || "none";
+                            const statusTheme = status === "active"
+                              ? "text-success bg-success/10 border-success/20"
+                              : status === "expired"
+                              ? "text-danger bg-danger/10 border-danger/20"
+                              : "text-warning bg-warning/10 border-warning/20";
                             return (
                               <tr key={company.id || idx} className="hover:bg-border/10 transition-colors group">
                                 <td className="py-3 pr-4">
@@ -300,16 +300,15 @@ export function PlatformOperatorDashboard() {
                                   <div className="text-[10px] text-textSecondary font-mono">{company.slug}</div>
                                 </td>
                                 <td className="py-3 pr-4 text-xs font-semibold text-textSecondary capitalize">
-                                  {company.subscription_status === "active" ? "Enterprise" : "Trial"}
+                                  {status}
                                 </td>
                                 <td className="py-3 pr-4">
-                                  <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold border ${riskTheme}`}>
-                                    <span className={`h-1.5 w-1.5 rounded-full ${riskTheme.split(' ')[0].replace('text-', 'bg-')}`} />
-                                    {riskLevel}
+                                  <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold border ${statusTheme}`}>
+                                    {status}
                                   </span>
                                 </td>
                                 <td className="py-3 pr-4 text-[11px] font-semibold text-textSecondary">
-                                  {idx === 1 ? "2 days ago" : "Just now"}
+                                  {company.created_at ? new Date(company.created_at).toLocaleDateString() : "—"}
                                 </td>
                                 <td className="py-3 text-right">
                                   <div className="flex items-center justify-end gap-1.5">
@@ -330,7 +329,7 @@ export function PlatformOperatorDashboard() {
                           })}
                           {(!overview.recent_signups || overview.recent_signups.length === 0) && (
                             <tr>
-                              <td colSpan="5" className="py-8 text-center text-xs text-textSecondary italic">No active tenants available for monitoring.</td>
+                              <td colSpan="5" className="py-8 text-center text-xs text-textSecondary italic">No recent tenant signups.</td>
                             </tr>
                           )}
                         </tbody>
@@ -396,7 +395,9 @@ export function PlatformOperatorDashboard() {
                 <h3 className="text-base font-bold text-textPrimary">MRR Growth</h3>
                 <p className="text-xs text-textSecondary mb-4">6-month monthly recurring revenue trajectory with churn overlay.</p>
               </div>
-              <PlatformMrrChart data={generateMockMrrTrend(overview?.mrr || 1000000)} />
+              <div className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-border p-6 text-center text-sm text-textSecondary">
+                Historical monthly revenue and churn are not provided by the platform dashboard API.
+              </div>
             </Card>
 
             <Card className="flex flex-col justify-between items-center text-center h-full">
@@ -404,23 +405,25 @@ export function PlatformOperatorDashboard() {
                 <h3 className="text-base font-bold text-textPrimary">Subscription Mix</h3>
                 <p className="text-xs text-textSecondary mb-4">Distribution of MRR by tier.</p>
               </div>
-              <PlatformMixChart breakdown={overview?.tier_breakdown || [
-                { tier: "enterprise", count: 12 },
-                { tier: "pro", count: 24 },
-                { tier: "starter", count: 8 }
-              ]} />
+              {overview?.tier_breakdown?.length ? (
+                <PlatformMixChart breakdown={overview.tier_breakdown} />
+              ) : (
+                <div className="flex min-h-36 items-center justify-center text-sm text-textSecondary">
+                  No subscription tier data available.
+                </div>
+              )}
             </Card>
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
              <Card>
                 <div className="mb-4">
-                  <h3 className="text-base font-bold text-textPrimary">Churn Analytics</h3>
-                  <p className="text-xs text-textSecondary">Accounts lost in the last 30 days.</p>
+                  <h3 className="text-base font-bold text-textPrimary">Expired Subscriptions</h3>
+                  <p className="text-xs text-textSecondary">Current snapshot; monthly churn history is not available.</p>
                 </div>
                 <div className="flex-1 flex flex-col items-center justify-center p-8 text-center border-2 border-dashed border-border/50 rounded-2xl bg-surface/50">
-                   <div className="bg-success/10 text-success p-3 rounded-full mb-3"><Shield className="h-6 w-6" /></div>
-                   <h4 className="text-sm font-extrabold text-textPrimary mb-1">0 Churn This Month</h4>
-                   <p className="text-xs text-textSecondary font-semibold">Excellent retention rate.</p>
+                   <div className="bg-primary/10 text-primary p-3 rounded-full mb-3"><Shield className="h-6 w-6" /></div>
+                   <h4 className="text-sm font-extrabold text-textPrimary mb-1">{overview.expired_tenants} expired tenants</h4>
+                   <p className="text-xs text-textSecondary font-semibold">{overview.churn_rate}% of all tenants are expired.</p>
                 </div>
              </Card>
              <Card>
@@ -428,24 +431,11 @@ export function PlatformOperatorDashboard() {
                   <h3 className="text-base font-bold text-textPrimary">Payment Failures</h3>
                   <p className="text-xs text-textSecondary">Failed subscription charge attempts.</p>
                 </div>
-                {overview.expired_tenants > 0 ? (
-                  <div className="space-y-2">
-                    {Array.from({length: overview.expired_tenants}).map((_, i) => (
-                      <div key={i} className="flex justify-between items-center p-3 rounded-lg border border-danger/20 bg-danger/5">
-                         <div className="flex items-center gap-2">
-                           <XCircle className="text-danger h-4 w-4" />
-                           <span className="text-xs font-bold text-textPrimary">Expired Tenant {i + 1}</span>
-                         </div>
-                         <Button variant="outline" size="sm" className="h-6 text-[10px] text-danger border-danger/30 hover:bg-danger/10">Retry</Button>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex-1 flex flex-col items-center justify-center p-8 text-center border-2 border-dashed border-border/50 rounded-2xl bg-surface/50">
-                     <div className="bg-success/10 text-success p-3 rounded-full mb-3"><CheckCircle className="h-6 w-6" /></div>
-                     <h4 className="text-sm font-extrabold text-textPrimary mb-1">All Payments Successful</h4>
-                  </div>
-                )}
+                <div className="flex min-h-36 flex-col items-center justify-center p-8 text-center border-2 border-dashed border-border/50 rounded-2xl bg-surface/50">
+                  <CreditCard className="mb-3 h-6 w-6 text-textSecondary" />
+                  <p className="text-sm font-bold text-textPrimary">Payment failure data is unavailable.</p>
+                  <p className="mt-1 text-xs text-textSecondary">Expired subscriptions do not indicate failed charges.</p>
+                </div>
              </Card>
           </div>
         </div>
@@ -460,7 +450,9 @@ export function PlatformOperatorDashboard() {
               <p className="text-xs text-textSecondary">Platform signups to active paid renewals.</p>
             </div>
             <div className="max-w-3xl mx-auto py-4">
-               <PlatformFunnelChart data={generateMockFunnel(overview?.active_tenants || 45)} />
+               <div className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-border p-6 text-center text-sm text-textSecondary">
+                 Signup, trial, and conversion stages are not provided by the platform dashboard API.
+               </div>
             </div>
           </Card>
         </div>
@@ -471,9 +463,9 @@ export function PlatformOperatorDashboard() {
         <div className="space-y-6">
           <div className="grid gap-4 lg:grid-cols-4">
             <PlatformKpiCard title="Active Incidents" mainValue={overview.active_incidents || 0} icon={AlertTriangle} severity={overview.active_incidents > 0 ? "warning" : "healthy"} />
-            <PlatformKpiCard title="SLA Breached" mainValue={overview.recent_tickets?.filter(t => t.timeRemaining === 'Breached').length || 0} icon={Clock} severity="warning" />
-            <PlatformKpiCard title="Avg Resolution" mainValue={`0h`} icon={CheckCircle} severity="healthy" />
-            <PlatformKpiCard title="Agents Online" mainValue="4" subtext="Support L1, L2" icon={Users} severity="info" />
+            <PlatformKpiCard title="SLA Breaches (recent tickets)" mainValue={overview.recent_tickets?.filter(t => t.timeRemaining === 'Breached').length || 0} icon={Clock} severity="warning" />
+            <PlatformKpiCard title="Avg Resolution" mainValue="—" subtext="Not provided by the API" icon={CheckCircle} severity="info" />
+            <PlatformKpiCard title="Agents Online" mainValue="—" subtext="Not provided by the API" icon={Users} severity="info" />
           </div>
           
           <Card>
@@ -497,7 +489,7 @@ export function PlatformOperatorDashboard() {
                       <td className="py-3 pr-4 text-xs font-semibold text-textSecondary">{new Date(log.created_at).toLocaleString()}</td>
                       <td className="py-3 pr-4 text-xs font-bold text-primary">{log.actor_email}</td>
                       <td className="py-3 pr-4 text-xs font-semibold text-textPrimary">{log.target_user || log.details?.tenant}</td>
-                      <td className="py-3 pr-4 text-[11px] font-bold text-warning">14m 23s</td>
+                      <td className="py-3 pr-4 text-[11px] font-bold text-textSecondary">—</td>
                     </tr>
                   ))}
                   {logs.filter(log => log.action === 'impersonate').length === 0 && (
@@ -516,19 +508,19 @@ export function PlatformOperatorDashboard() {
           <div className="grid gap-4 md:grid-cols-2">
             <Card className="border-danger/20 bg-danger/5">
                <div className="flex justify-between items-center mb-4">
-                 <h3 className="text-base font-bold text-danger">Failed Renewals</h3>
-                 <span className="bg-danger text-white text-[10px] px-2 py-0.5 rounded-full font-bold">{overview.expired_tenants} ACTION REQ</span>
+                 <h3 className="text-base font-bold text-danger">Expired Tenants</h3>
+                 <span className="bg-danger text-white text-[10px] px-2 py-0.5 rounded-full font-bold">{overview.expired_tenants}</span>
                </div>
-               <div className="text-3xl font-black text-textPrimary mb-1">₹{((overview.mrr || 0) * overview.expired_tenants).toLocaleString()}</div>
-               <p className="text-xs font-semibold text-danger">At risk revenue requiring manual collection.</p>
+               <div className="text-3xl font-black text-textPrimary mb-1">{overview.expired_tenants}</div>
+               <p className="text-xs font-semibold text-danger">Current expired subscription count.</p>
             </Card>
             <Card className="border-warning/20 bg-warning/5">
                <div className="flex justify-between items-center mb-4">
                  <h3 className="text-base font-bold text-warning">Expiring within 7 Days</h3>
-                 <span className="bg-warning text-white text-[10px] px-2 py-0.5 rounded-full font-bold">0 UPCOMING</span>
+                 <span className="bg-warning text-white text-[10px] px-2 py-0.5 rounded-full font-bold">—</span>
                </div>
-               <div className="text-3xl font-black text-textPrimary mb-1">₹0</div>
-               <p className="text-xs font-semibold text-warning">Expected renewal revenue next week.</p>
+               <div className="text-3xl font-black text-textPrimary mb-1">—</div>
+               <p className="text-xs font-semibold text-warning">Upcoming renewal data is not provided by the API.</p>
             </Card>
           </div>
           <Card>
@@ -538,8 +530,8 @@ export function PlatformOperatorDashboard() {
             </div>
             <div className="flex flex-col items-center justify-center p-8 text-center border-2 border-dashed border-border/50 rounded-2xl bg-surface/50">
                <div className="bg-primary/10 text-primary p-3 rounded-full mb-3"><CreditCard className="h-6 w-6" /></div>
-               <h4 className="text-sm font-extrabold text-textPrimary mb-1">Stripe Billing Active</h4>
-               <p className="text-xs text-textSecondary font-semibold">Auto-collection is enabled for {overview?.active_tenants || 0} tenants.</p>
+               <h4 className="text-sm font-extrabold text-textPrimary mb-1">Billing status unavailable</h4>
+               <p className="text-xs text-textSecondary font-semibold">The dashboard API does not expose automatic collection status.</p>
             </div>
           </Card>
         </div>
@@ -645,6 +637,19 @@ export function PlatformOperatorDashboard() {
                           </td>
                           <td className="py-3 px-4 text-right">
                             <div className="flex justify-end gap-2">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 text-xs cursor-pointer"
+                                onClick={() => {
+                                  setSelectedTenant(tenant);
+                                  setModalAction("impersonate");
+                                  setActionReason("");
+                                  setModalError("");
+                                }}
+                              >
+                                Impersonate
+                              </Button>
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -848,14 +853,12 @@ export function PlatformOperatorDashboard() {
                 <h3 className="text-base font-bold text-textPrimary">Platform API Traffic</h3>
                 <p className="text-xs text-textSecondary mb-4">Request telemetry metrics over the last 24 hours.</p>
               </div>
-              <PlatformTrafficChart data={[
-                { label: "00:00", value: Math.round((overview?.total_api_calls || 1000) * 0.08) },
-                { label: "04:00", value: Math.round((overview?.total_api_calls || 1000) * 0.05) },
-                { label: "08:00", value: Math.round((overview?.total_api_calls || 1000) * 0.12) },
-                { label: "12:00", value: Math.round((overview?.total_api_calls || 1000) * 0.22) },
-                { label: "16:00", value: Math.round((overview?.total_api_calls || 1000) * 0.28) },
-                { label: "20:00", value: Math.round((overview?.total_api_calls || 1000) * 0.25) },
-              ]} />
+              <div className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-border p-6 text-center text-sm text-textSecondary">
+                Hourly API traffic history is not provided by the platform dashboard API.
+                {overview?.total_api_calls != null && (
+                  <span className="ml-1">Current-month total: {overview.total_api_calls.toLocaleString()}.</span>
+                )}
+              </div>
             </Card>
             
             <Card className="flex flex-col justify-between">
@@ -865,24 +868,24 @@ export function PlatformOperatorDashboard() {
                 <div className="space-y-4 text-xs font-semibold text-textSecondary">
                   <div className="flex justify-between items-center pb-2 border-b border-border/30">
                     <span>Database Status</span>
-                    <span className="flex items-center gap-1.5 font-bold text-success"><span className="h-2 w-2 rounded-full bg-success animate-pulse" /> Operational</span>
+                    <span className="font-bold text-textSecondary">Not provided by API</span>
                   </div>
                   <div className="flex justify-between items-center pb-2 border-b border-border/30">
                     <span>Redis Cache</span>
-                    <span className="flex items-center gap-1.5 font-bold text-success"><span className="h-2 w-2 rounded-full bg-success" /> 99.8% hit rate</span>
+                    <span className="font-bold text-textSecondary">Not provided by API</span>
                   </div>
                   <div className="flex justify-between items-center pb-2 border-b border-border/30">
                     <span>API Gateway</span>
-                    <span className="flex items-center gap-1.5 font-bold text-success"><span className="h-2 w-2 rounded-full bg-success" /> 100% online</span>
+                    <span className="font-bold text-textSecondary">Not provided by API</span>
                   </div>
                   <div className="flex justify-between items-center pb-2 border-b border-border/30">
                     <span>Backups Status</span>
-                    <span className="flex items-center gap-1.5 font-bold text-success"><span className="h-2 w-2 rounded-full bg-success" /> Daily Sync OK</span>
+                    <span className="font-bold text-textSecondary">Not provided by API</span>
                   </div>
                 </div>
               </div>
               <div className="mt-6 border-t border-border/50 pt-4 text-[10px] text-textSecondary/70 italic text-center">
-                All systems operating normally.
+                Live system health details are not provided by the platform dashboard API.
               </div>
             </Card>
           </div>
@@ -931,7 +934,13 @@ export function PlatformOperatorDashboard() {
                 rows="3"
                 value={actionReason}
                 onChange={(e) => setActionReason(e.target.value)}
-                placeholder={modalAction === "extend" ? "e.g. Extended workspace trial due to customer onboarding delay." : "e.g. Terms of Service violation check."}
+                placeholder={
+                  modalAction === "extend"
+                    ? "e.g. Extended workspace trial due to customer onboarding delay."
+                    : modalAction === "impersonate"
+                      ? "e.g. Investigate a customer-reported inventory access issue."
+                      : "e.g. Terms of Service violation check."
+                }
                 className="w-full rounded-xl border border-border bg-surface p-3 text-sm text-textPrimary outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 resize-none font-medium"
               />
             </div>

@@ -1,14 +1,28 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework import status, permissions
+from rest_framework import status, permissions, serializers
 from rest_framework.throttling import UserRateThrottle
+from drf_spectacular.utils import extend_schema, OpenApiTypes
 from django.contrib.auth import get_user_model
-from django.utils import timezone
 from saas_platform.companies.models import Company
-from saas_platform.accounts.models_audit import ImpersonationLog, AuditLog
-import uuid
+from saas_platform.accounts.models_audit import ImpersonationLog
+from saas_platform.accounts.permissions import (
+    start_impersonation,
+    get_active_impersonation,
+    end_impersonation,
+)
 
 User = get_user_model()
+
+
+class ImpersonationStartRequestSerializer(serializers.Serializer):
+    tenant_slug = serializers.CharField(required=False)
+    user_id = serializers.IntegerField(required=False)
+    reason = serializers.CharField()
+
+
+class ImpersonationEndRequestSerializer(serializers.Serializer):
+    log_id = serializers.IntegerField(required=False)
 
 
 def get_client_ip(request):
@@ -38,10 +52,12 @@ class ImpersonationAPIView(APIView):
     permission_classes = [PlatformImpersonationPermission]
     throttle_classes = [SimpleImpersonationThrottle]
 
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
         active_logs = ImpersonationLog.objects.filter(
             platform_user=request.user,
-            is_active=True
+            is_active=True,
+            session_id=request.session.session_key or "",
         ).select_related("tenant", "impersonated_user")
 
         data = []
@@ -61,6 +77,10 @@ class ImpersonationAPIView(APIView):
             "count": len(data),
         })
 
+    @extend_schema(
+        request=ImpersonationStartRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         tenant_slug = request.data.get("tenant_slug")
         user_id = request.data.get("user_id")
@@ -86,9 +106,15 @@ class ImpersonationAPIView(APIView):
                 impersonated_user = User.objects.get(id=user_id)
                 tenant = impersonated_user.company
 
-            if not impersonated_user:
+            if not impersonated_user or not tenant:
                 return Response(
                     {"error": "Tenant does not have an admin user to impersonate"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not impersonated_user.is_active:
+                return Response(
+                    {"error": "The selected tenant user is inactive"},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -98,37 +124,9 @@ class ImpersonationAPIView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            client_ip = get_client_ip(request)
-            session_id = request.session.session_key or str(uuid.uuid4())
-
-            log = ImpersonationLog.objects.create(
-                platform_user=request.user,
-                tenant=tenant,
-                impersonated_user=impersonated_user,
-                reason=reason,
-                ip_address=client_ip,
-                user_agent=request.META.get("HTTP_USER_AGENT", "")[:500],
-                start_time=timezone.now(),
-                is_active=True,
-                session_id=session_id,
-            )
-
-            try:
-                AuditLog.log_impersonation_start(
-                    platform_user=request.user,
-                    tenant=tenant,
-                    reason=reason,
-                    ip_address=client_ip,
-                )
-            except Exception:
-                pass
-
-            request.session["impersonation_log_id"] = log.id
+            log = start_impersonation(request, tenant, reason, impersonated_user)
             request.session["impersonation_id"] = log.id
-            request.session["impersonating_tenant_id"] = tenant.id
             request.session["impersonating_tenant_slug"] = tenant.slug
-            request.session["impersonating_user_id"] = impersonated_user.id
-            request.session["impersonation_start_time"] = log.start_time.isoformat()
             request.session.modified = True
 
             return Response({
@@ -139,7 +137,6 @@ class ImpersonationAPIView(APIView):
                 "impersonated_user": impersonated_user.username,
                 "role": impersonated_user.role,
                 "reason": reason,
-                "session_id": log.session_id,
                 "warning": "End session when done via DELETE",
             }, status=status.HTTP_200_OK)
 
@@ -147,50 +144,25 @@ class ImpersonationAPIView(APIView):
             return Response({"error": "Tenant not found"}, status=status.HTTP_404_NOT_FOUND)
         except User.DoesNotExist:
             return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
-        except Exception:
-            return Response({"error": "Failed to start impersonation"}, status=status.HTTP_400_BAD_REQUEST)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+    @extend_schema(
+        request=ImpersonationEndRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def delete(self, request):
-        impersonation_id = request.data.get("log_id") or request.session.get("impersonation_log_id") or request.session.get("impersonation_id")
-        if not impersonation_id:
+        log = get_active_impersonation(request, user=request.user)
+        requested_id = request.data.get("log_id")
+        if log is None or (requested_id and str(requested_id) != str(log.id)):
             return Response({"error": "No active impersonation"}, status=status.HTTP_400_BAD_REQUEST)
 
-        try:
-            log = ImpersonationLog.objects.get(
-                id=impersonation_id,
-                platform_user=request.user,
-                is_active=True,
-            )
-            log.end_time = timezone.now()
-            log.is_active = False
-            log.save(update_fields=["end_time", "is_active"])
-
-            try:
-                AuditLog.log_impersonation_end(
-                    platform_user=request.user,
-                    tenant=log.tenant,
-                )
-            except Exception:
-                pass
-
-            request.session.pop("impersonation_log_id", None)
-            request.session.pop("impersonation_id", None)
-            request.session.pop("impersonating_tenant_id", None)
-            request.session.pop("impersonating_tenant_slug", None)
-            request.session.pop("impersonating_user_id", None)
-            request.session.pop("impersonation_start_time", None)
-            request.session.modified = True
-
-            return Response({
-                "message": "Impersonation ended",
-                "log_id": log.id,
-                "duration_seconds": (
-                    log.end_time - log.start_time
-                ).total_seconds() if log.end_time and log.start_time else 0,
-            })
-
-        except ImpersonationLog.DoesNotExist:
-            return Response(
-                {"error": "Impersonation not found or already ended"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        end_impersonation(request)
+        log.refresh_from_db()
+        return Response({
+            "message": "Impersonation ended",
+            "log_id": log.id,
+            "duration_seconds": (
+                log.end_time - log.start_time
+            ).total_seconds() if log.end_time and log.start_time else 0,
+        })

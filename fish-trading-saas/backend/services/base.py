@@ -1,30 +1,24 @@
 # Deferred imports to avoid circular import
 def is_impersonating(user_or_request):
-    from saas_platform.accounts.permissions import is_impersonating
-    # If it's a request, use the original function
     if hasattr(user_or_request, 'user'):
+        from saas_platform.accounts.permissions import is_impersonating
         return is_impersonating(user_or_request)
-    # If it's a user, we can't easily know impersonation status without the request/session
-    return False
+    return bool(getattr(user_or_request, '_impersonating', False))
 
 
 def get_impersonated_tenant(user_or_request):
-    from saas_platform.accounts.permissions import get_impersonated_tenant
     if hasattr(user_or_request, 'user'):
+        from saas_platform.accounts.permissions import get_impersonated_tenant
         return get_impersonated_tenant(user_or_request)
+    if getattr(user_or_request, '_impersonating', False):
+        return getattr(user_or_request, 'company', None)
     return None
 
 
 from business.trading.helpers import _user_company  # noqa: E402
 
 
-def _get_create_scope(user_dict):
-    from business.trading.views import _get_create_scope
-    return _get_create_scope(user_dict)
-
-
 from django.db import models  # noqa: E402
-from django.db.models import Q  # noqa: E402
 
 
 class CompanyManager(models.Manager):
@@ -33,9 +27,10 @@ class CompanyManager(models.Manager):
     def for_user(self, user):
         if not user or not getattr(user, 'is_authenticated', False):
             return self.get_queryset().none()
-        if user.is_superuser:
-            return self.get_queryset()
-        if getattr(user, 'is_platform_user', False):
+        if (
+            (user.is_superuser or getattr(user, 'is_platform_user', False))
+            and not getattr(user, '_impersonating', False)
+        ):
             return self.get_queryset().none()
         company = _user_company(user)
         if company is None:
@@ -61,4 +56,11 @@ class BaseService:
 
     def get_create_scope(self):
         """Get scope for create ops."""
-        return _get_create_scope({'user': self.user})
+        company = self.company
+        is_impersonating_user = is_impersonating(self.user)
+        return {
+            'company': company,
+            'tenant': company.admin if is_impersonating_user and company else self.user,
+            'created_by': self.user,
+            'updated_by': self.user,
+        }

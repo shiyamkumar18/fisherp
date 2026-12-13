@@ -4,9 +4,11 @@ import { ArrowDown, ArrowUp, Zap, Clock } from "lucide-react";
 import Card from "@/components/ui/card";
 import Button from "@/components/ui/button";
 import Skeleton from "@/components/ui/skeleton";
+import { useResponsiveChartWidth } from "./useResponsiveChartWidth";
 
 export function FishSalesTrendChart({ data = [] }) {
   const [hoveredPoint, setHoveredPoint] = useState(null);
+  const { containerRef, width } = useResponsiveChartWidth();
 
   if (!data || data.length === 0) {
     return (
@@ -17,7 +19,6 @@ export function FishSalesTrendChart({ data = [] }) {
     );
   }
 
-  const width = 500;
   const height = 180;
   const paddingX = 40;
   const paddingY = 20;
@@ -48,8 +49,8 @@ export function FishSalesTrendChart({ data = [] }) {
   const getY = (val) => height - paddingY - ((val - minVal) / (maxVal - minVal)) * (height - paddingY * 2);
 
   return (
-    <div className="relative w-full">
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full overflow-visible">
+    <div ref={containerRef} className="relative w-full min-w-0">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-[180px] overflow-visible">
         {/* Grid lines */}
         {[0, 0.25, 0.5, 0.75, 1].map((p, i) => {
           const val = maxVal * p;
@@ -85,7 +86,8 @@ export function FishSalesTrendChart({ data = [] }) {
                 p.raw && (
                   <g key={i} className="cursor-pointer"
                      onMouseEnter={() => setHoveredPoint({ ...p, color, idx: i })}
-                     onMouseLeave={() => setHoveredPoint(null)}>
+                     onMouseLeave={() => setHoveredPoint(null)}
+                     onClick={() => setHoveredPoint({ ...p, color, idx: i })}>
                     <circle cx={p.x} cy={p.y} r={hoveredPoint?.date === p.date && hoveredPoint?.prod === p.prod ? "6" : "3"} fill="var(--surface)" stroke={color} strokeWidth="2" className="transition-all" />
                     <circle cx={p.x} cy={p.y} r="10" fill="transparent" />
                   </g>

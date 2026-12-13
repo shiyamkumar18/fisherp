@@ -4,7 +4,7 @@ import { Eye, EyeOff, Building2, Mail, Lock, Sun, Moon, Monitor } from "lucide-r
 import Card from "@/components/ui/card";
 import Input from "@/components/ui/input";
 import Button from "@/components/ui/button";
-import { loginUser } from "@/services/authService";
+import { loginUser, verifyTwoFactorLogin } from "@/services/authService";
 import { useAuthStore } from "@/store/authStore";
 import { useUiStore } from "@/store/uiStore";
 import { useToast } from "@/components/shared/toast-provider";
@@ -20,12 +20,28 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState(null);
+  const [twoFactorCode, setTwoFactorCode] = useState("");
+
+  const finishLogin = (session) => {
+    const role = session.user?.role;
+    const platformDashboardRoles = ["platform_operator", "platform_support"];
+
+    if (role?.startsWith("platform_") && !platformDashboardRoles.includes(role)) {
+      setError("This platform role does not have an authorized frontend dashboard.");
+      push({ message: "No frontend dashboard is assigned to this platform role.", variant: "error" });
+      return;
+    }
+
+    login(session);
+    push({ message: "Welcome back." });
+    navigate(platformDashboardRoles.includes(role) ? "/admin/dashboard" : "/dashboard");
+  };
 
   const onSubmit = async (e) => {
     e.preventDefault();
     setError("");
 
-    // Read directly from DOM in case password manager autofill bypassed React state
     const emailVal = e.target.elements.email?.value || form.email;
     const passwordVal = e.target.elements.password?.value || form.password;
     const companyVal = e.target.elements.company_name?.value || form.company_name;
@@ -38,9 +54,33 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const session = await loginUser({ email: emailVal, password: passwordVal, company_name: companyVal });
-      login(session);
-      push({ message: "Welcome back." });
-      navigate("/dashboard");
+      if (session.requiresTwoFactor) {
+        setTwoFactorChallenge(session.challengeToken);
+        setTwoFactorCode("");
+        return;
+      }
+      finishLogin(session);
+    } catch (apiError) {
+      setError(apiError.message);
+      push({ message: apiError.message, variant: "error" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const onVerifyTwoFactor = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (!/^\d{6}$/.test(twoFactorCode)) {
+      setError("Enter the six-digit code from your authenticator app.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const session = await verifyTwoFactorLogin(twoFactorChallenge, twoFactorCode);
+      setTwoFactorChallenge(null);
+      finishLogin(session);
     } catch (apiError) {
       setError(apiError.message);
       push({ message: apiError.message, variant: "error" });
@@ -88,27 +128,64 @@ export default function LoginPage() {
         <h1 className="text-2xl font-bold">Sign in</h1>
         <p className="mt-2 text-sm text-textSecondary">Use your account to access the fish trading dashboard.</p>
 
-        {/* Google Sign-in */}
-        <button
-          type="button"
-          onClick={handleGoogleLogin}
-          className="mt-6 flex h-11 w-full items-center justify-center gap-3 rounded-xl border border-border bg-surface text-sm font-semibold text-textPrimary transition hover:bg-border/30 hover:shadow-sm cursor-pointer"
-        >
-          <svg viewBox="0 0 48 48" className="h-5 w-5">
-            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-            <path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z" />
-            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-          </svg>
-          Sign in with Google
-        </button>
+        {!twoFactorChallenge ? (
+          <>
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              className="mt-6 flex h-11 w-full items-center justify-center gap-3 rounded-xl border border-border bg-surface text-sm font-semibold text-textPrimary transition hover:bg-border/30 hover:shadow-sm cursor-pointer"
+            >
+              <svg viewBox="0 0 48 48" className="h-5 w-5">
+                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                <path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z" />
+                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+              </svg>
+              Sign in with Google
+            </button>
 
-        <div className="my-5 flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-textSecondary/60">
-          <span className="h-px flex-1 bg-border" />
-          or sign in with credentials
-          <span className="h-px flex-1 bg-border" />
-        </div>
+            <div className="my-5 flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-textSecondary/60">
+              <span className="h-px flex-1 bg-border" />
+              or sign in with credentials
+              <span className="h-px flex-1 bg-border" />
+            </div>
+          </>
+        ) : null}
 
+        {twoFactorChallenge ? (
+          <form className="space-y-4" onSubmit={onVerifyTwoFactor}>
+            <p className="text-sm text-textSecondary">
+              Two-factor authentication is enabled. Enter the six-digit code from your authenticator app.
+            </p>
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-textSecondary" htmlFor="two_factor_code">
+                Authenticator code
+              </label>
+              <Input
+                id="two_factor_code"
+                name="two_factor_code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={twoFactorCode}
+                onChange={(event) => setTwoFactorCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              />
+            </div>
+            {error ? <p className="text-sm text-red-600">{error}</p> : null}
+            <Button className="w-full" loading={loading}>Verify and sign in</Button>
+            <button
+              type="button"
+              onClick={() => {
+                setTwoFactorChallenge(null);
+                setTwoFactorCode("");
+                setError("");
+              }}
+              className="w-full text-sm font-semibold text-primary hover:underline"
+            >
+              Back to sign in
+            </button>
+          </form>
+        ) : (
         <form className="space-y-4" onSubmit={onSubmit}>
           {/* Company Name */}
           <div className="space-y-2">
@@ -131,16 +208,16 @@ export default function LoginPage() {
 
           {/* Email */}
           <div className="space-y-2">
-            <label className="text-xs font-bold text-textSecondary" htmlFor="email">Email Address</label>
+            <label className="text-xs font-bold text-textSecondary" htmlFor="email">Email or username</label>
             <div className="relative">
               <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-textSecondary/50" />
               <Input
                 id="email"
                 name="email"
-                type="email"
+                type="text"
                 className="pl-9"
-                placeholder="you@company.com"
-                autoComplete="email"
+                placeholder="you@company.com or username"
+                autoComplete="username"
                 value={form.email}
                 onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
               />
@@ -177,6 +254,7 @@ export default function LoginPage() {
 
           <Button className="w-full" loading={loading}>Sign in</Button>
         </form>
+        )}
 
         <p className="mt-5 text-center text-sm text-textSecondary">
           Don&apos;t have an account?{" "}

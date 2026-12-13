@@ -3,9 +3,11 @@ import { ArrowDown, ArrowUp, Zap, Clock } from "lucide-react";
 import Card from "@/components/ui/card";
 import Button from "@/components/ui/button";
 import Skeleton from "@/components/ui/skeleton";
+import { useResponsiveChartWidth } from "./useResponsiveChartWidth";
 
 export function PaymentCollectionTrendChart({ data = [] }) {
   const [hoveredPoint, setHoveredPoint] = useState(null);
+  const { containerRef, width } = useResponsiveChartWidth();
   
   if (!data || data.length === 0) return (
     <div className="w-full h-[150px] flex items-center justify-center text-textSecondary text-sm">
@@ -13,7 +15,6 @@ export function PaymentCollectionTrendChart({ data = [] }) {
     </div>
   );
 
-  const width = 500;
   const height = 180;
   const paddingX = 40;
   const paddingY = 20;
@@ -35,8 +36,8 @@ export function PaymentCollectionTrendChart({ data = [] }) {
     : "";
 
   return (
-    <div className="relative w-full overflow-x-auto pb-4 hide-scrollbar">
-      <svg viewBox={`0 0 ${width} ${height}`} className="min-w-[500px] h-[180px] overflow-visible">
+    <div ref={containerRef} className="relative w-full min-w-0">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-[180px] overflow-visible">
         <defs>
           <linearGradient id="greenGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#10b981" stopOpacity="0.2" />
@@ -69,7 +70,8 @@ export function PaymentCollectionTrendChart({ data = [] }) {
         {points.map((p, i) => (
           <g key={i} className="cursor-pointer" 
              onMouseEnter={() => setHoveredPoint(p)}
-             onMouseLeave={() => setHoveredPoint(null)}>
+             onMouseLeave={() => setHoveredPoint(null)}
+             onClick={() => setHoveredPoint(p)}>
             <circle cx={p.x} cy={p.y} r={hoveredPoint?.idx === i ? "6" : "4"} fill="var(--surface)" stroke="#10b981" strokeWidth="2.5" className="transition-all" />
             <circle cx={p.x} cy={p.y} r="14" fill="transparent" />
           </g>
