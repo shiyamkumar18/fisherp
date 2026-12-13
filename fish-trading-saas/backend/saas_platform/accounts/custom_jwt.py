@@ -1,7 +1,6 @@
-import logging
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-logger = logging.getLogger("accounts.auth")
 
 class CustomJWTAuthentication(JWTAuthentication):
     """
@@ -12,8 +11,20 @@ class CustomJWTAuthentication(JWTAuthentication):
         result = super().authenticate(request)
         if result is not None:
             user, token = result
-            from saas_platform.accounts.permissions import is_impersonating, get_impersonated_tenant
-            if is_impersonating(request, user=user):
+            if user.two_factor_enabled and token.get("mfa_verified") is not True:
+                raise AuthenticationFailed("Second-factor verification is required.")
+
+            from saas_platform.accounts.permissions import (
+                get_active_impersonation,
+            )
+            impersonation = get_active_impersonation(request, user=user)
+            has_impersonation_header = bool(
+                request.META.get("HTTP_X_IMPERSONATE_TENANT")
+                or request.META.get("HTTP_X_IMPERSONATION_ID")
+            )
+            if has_impersonation_header and impersonation is None:
+                raise PermissionDenied("The impersonation session is invalid or expired.")
+            if impersonation is not None:
                 user._impersonating = True
-                user.company = get_impersonated_tenant(request, user=user)
+                user.company = impersonation.tenant
         return result

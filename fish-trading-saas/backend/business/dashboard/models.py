@@ -16,6 +16,10 @@ from saas_platform.subscriptions.models import Subscription, SubscriptionTier
 from saas_platform.accounts.models import User
 
 
+def _user_company(user):
+    return getattr(user, "company", None)
+
+
 class DashboardManager:
     """
     Manager class for dashboard analytics and summaries.
@@ -190,21 +194,37 @@ class DashboardManager:
         # Apply additional filters if provided
         additional_filters = DashboardManager._build_filters(filters or {})
         
-        # Single query on rollup table
-        rows = (
-            DailySalesSummary.objects.filter(
-                company=company,
-                date__gte=start_date,
-                date__lte=end_date,
+        if user and additional_filters:
+            rows = (
+                Sale.objects.filter(
+                    tenant_filter,
+                    date__gte=start_date,
+                    date__lte=end_date,
+                )
+                .filter(additional_filters)
+                .values('date')
+                .annotate(
+                    revenue=Sum('total_revenue'),
+                    profit=Sum('profit'),
+                    count=Count('id'),
+                )
+                .order_by('date')
             )
-            .values('date')
-            .annotate(
-                revenue=Sum('total_revenue'),
-                profit=Sum('total_profit'),
-                count=Sum('sales_count'),
+        else:
+            rows = (
+                DailySalesSummary.objects.filter(
+                    company=company,
+                    date__gte=start_date,
+                    date__lte=end_date,
+                )
+                .values('date')
+                .annotate(
+                    revenue=Sum('total_revenue'),
+                    profit=Sum('total_profit'),
+                    count=Sum('sales_count'),
+                )
+                .order_by('date')
             )
-            .order_by('date')
-        )
 
         # Build a dict for O(1) lookup, then fill gaps with zeros
         row_map = {r['date']: r for r in rows}

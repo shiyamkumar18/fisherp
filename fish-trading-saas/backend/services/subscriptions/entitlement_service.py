@@ -40,13 +40,20 @@ class SubscriptionService:
         subscription = SubscriptionService.get_active_subscription(company)
         
         if not subscription:
-            return False
-            
-        if subscription.status == 'expired':
-            # Expired tenants only get readonly access (can be a specific feature check)
-            if feature_code == "readonly_dashboard":
-                return True
-            return False
+            latest_subscription = Subscription.objects.filter(
+                company=company
+            ).order_by('-created_at').first()
+            return (
+                feature_code == "readonly_dashboard"
+                and latest_subscription is not None
+                and latest_subscription.status == 'expired'
+            )
+
+        if (
+            subscription.status == 'expired'
+            or (subscription.expiry_date and subscription.expiry_date < timezone.now())
+        ):
+            return feature_code == "readonly_dashboard"
 
         has_access = False
 

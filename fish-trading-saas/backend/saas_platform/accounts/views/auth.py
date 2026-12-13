@@ -1,4 +1,4 @@
-from rest_framework import permissions, status
+from rest_framework import permissions, status, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.contrib.auth import get_user_model, authenticate
@@ -12,6 +12,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.conf import settings
 import random
+from drf_spectacular.utils import extend_schema, OpenApiTypes
 
 from ..throttles import LoginThrottle, OTPThrottle
 from ..models import ROLE_CHOICES, PhoneOTPChallenge
@@ -28,6 +29,7 @@ from ..utils import (
     normalize_tenant_role,
     get_tokens_for_user,
 )
+from ..two_factor_auth import create_two_factor_challenge
 
 User = get_user_model()
 
@@ -35,6 +37,41 @@ OTP_EXPIRY_SECONDS = 300
 OTP_RESEND_WINDOW_SECONDS = 60
 OTP_MAX_PER_WINDOW = 3
 OTP_MAX_ATTEMPTS = 5
+
+
+class UnifiedLoginRequestSerializer(serializers.Serializer):
+    email = serializers.CharField(required=False)
+    username = serializers.CharField(required=False)
+    password = serializers.CharField()
+    company_name = serializers.CharField(required=False, allow_blank=True)
+    company = serializers.CharField(required=False, allow_blank=True)
+    company_code = serializers.CharField(required=False, allow_blank=True)
+
+
+class PasswordLoginRequestSerializer(serializers.Serializer):
+    email = serializers.CharField(required=False)
+    username = serializers.CharField(required=False)
+    password = serializers.CharField()
+
+
+class TenantRegisterRequestSerializer(serializers.Serializer):
+    full_name = serializers.CharField(required=False, allow_blank=True)
+    email = serializers.EmailField()
+    phone = serializers.CharField(required=False, allow_blank=True)
+    password = serializers.CharField()
+    confirm_password = serializers.CharField()
+    role = serializers.CharField(required=False, allow_blank=True)
+
+
+class SendOTPRequestSerializer(serializers.Serializer):
+    phone = serializers.CharField()
+    purpose = serializers.CharField(required=False)
+
+
+class VerifyOTPRequestSerializer(serializers.Serializer):
+    phone = serializers.CharField()
+    otp = serializers.RegexField(r"^\d{6}$")
+    verification_id = serializers.UUIDField(required=False)
 
 
 def _normalize_phone(raw_phone):
@@ -58,8 +95,8 @@ def _issue_otp(phone, purpose):
     return challenge, otp_code
 
 
-def _build_auth_response(user, redirect_url='/dashboard.html'):
-    tokens = get_tokens_for_user(user)
+def _build_auth_response(user, redirect_url='/dashboard.html', mfa_verified=False):
+    tokens = get_tokens_for_user(user, mfa_verified=mfa_verified)
     company_name = user.company.name if user.company else None
     company_slug = user.company.slug if user.company else None
 
@@ -107,6 +144,9 @@ def _complete_otp_login(user, request):
                 status=status.HTTP_403_FORBIDDEN
             )
 
+    if user.two_factor_enabled:
+        return create_two_factor_challenge(user), None
+
     user.failed_login_attempts = 0
     user.locked_until = None
     user.last_login_ip = client_ip
@@ -134,6 +174,10 @@ class SendOTPView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [OTPThrottle]
 
+    @extend_schema(
+        request=SendOTPRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         phone = _normalize_phone(request.data.get('phone'))
         purpose = request.data.get('purpose') or PhoneOTPChallenge.PURPOSE_LOGIN
@@ -173,6 +217,10 @@ class VerifyOTPView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [OTPThrottle]
 
+    @extend_schema(
+        request=VerifyOTPRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         phone = _normalize_phone(request.data.get('phone'))
         otp = str(request.data.get('otp') or '').strip()
@@ -327,21 +375,16 @@ class UserLoginView(APIView):
         user.last_login_ip = client_ip
         user.save(update_fields=['failed_login_attempts', 'locked_until', 'last_login_ip'])
 
+        if user.two_factor_enabled:
+            return Response({
+                **create_two_factor_challenge(user),
+            }, status=status.HTTP_200_OK)
+
         AuditLog.log_login(
             user=user,
             ip_address=client_ip,
             user_agent=request.META.get('HTTP_USER_AGENT', '')[:500]
         )
-
-        if user.two_factor_enabled:
-            temp_tokens = get_tokens_for_user(user)
-            temp_tokens['temp_token'] = temp_tokens['access']
-            del temp_tokens['access']
-            return Response({
-                'requires_2fa': True,
-                **temp_tokens,
-                'message': 'Please enter your 2FA code'
-            }, status=status.HTTP_200_OK)
 
         tokens = get_tokens_for_user(user)
         return Response({
@@ -373,29 +416,17 @@ class TenantLoginView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [LoginThrottle]
 
+    @extend_schema(exclude=True)
     def get(self, request, tenant_slug):
-        """Show tenant-specific login page"""
-        try:
-            from saas_platform.companies.models import Company
-            company = Company.objects.get(slug=tenant_slug)
+        return Response(
+            {'detail': 'Method GET is not supported on the tenant login API.'},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
 
-            if not company.is_active:
-                return _frontend_auth_redirect(
-                    '/login.html',
-                    error='This company account is not active.',
-                    company_name=company.name,
-                    tenant_slug=tenant_slug,
-                )
-
-            return _frontend_auth_redirect(
-                '/login.html',
-                tenant_slug=tenant_slug,
-                company_name=company.name,
-            )
-
-        except Company.DoesNotExist:
-            return _frontend_auth_redirect('/login.html', error='Company not found.')
-
+    @extend_schema(
+        request=PasswordLoginRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request, tenant_slug):  # noqa: C901
         """Handle tenant-specific login."""
         from django.utils import timezone
@@ -506,26 +537,18 @@ class TenantLoginView(APIView):
         user.last_login_ip = client_ip
         user.save(update_fields=['failed_login_attempts', 'locked_until', 'last_login_ip'])
 
+        if user.two_factor_enabled:
+            return Response({
+                **create_two_factor_challenge(user),
+            }, status=status.HTTP_200_OK)
+
         AuditLog.log_login(
             user=user,
             ip_address=client_ip,
             user_agent=request.META.get('HTTP_USER_AGENT', '')[:500]
         )
 
-        if user.two_factor_enabled:
-            temp_token = RefreshToken.for_user(user)
-            temp_token.set_exp(lifetime=timedelta(minutes=5))
-
-            return Response({
-                'requires_2fa': True,
-                'temp_token': str(temp_token.access_token),
-                'message': 'Please enter your 2FA code',
-                'tenant_slug': tenant_slug,
-                'company_name': company.name,
-            }, status=status.HTTP_200_OK)
-
-        access_token = RefreshToken.for_user(user)
-        access_token.set_exp(lifetime=timedelta(minutes=15))
+        tokens = get_tokens_for_user(user)
 
         return Response({
             'message': 'Login successful',
@@ -543,8 +566,7 @@ class TenantLoginView(APIView):
             'can_delete_records': user.can_delete_records(),
             'two_factor_enabled': user.two_factor_enabled,
             'redirect_url': '/dashboard.html',
-            'refresh': str(RefreshToken.for_user(user)),
-            'access': str(access_token.access_token),
+            **tokens,
         }, status=status.HTTP_200_OK)
 
 
@@ -570,20 +592,29 @@ class UnifiedLoginView(APIView):
             Q(name__iexact=normalized_identifier)
         ).first()
 
+    @extend_schema(exclude=True)
     def get(self, request, tenant_slug=None):
         """Show unified login page"""
+        if not tenant_slug:
+            from config.spa_views import serve_spa_index
+
+            return serve_spa_index(request)
+
         params = {}
-        if tenant_slug:
-            try:
-                from saas_platform.companies.models import Company
-                company = Company.objects.get(slug=tenant_slug)
-                params['company_name'] = company.name
-                params['tenant_slug'] = tenant_slug
-            except Company.DoesNotExist:
-                params['error'] = 'Company not found.'
+        try:
+            from saas_platform.companies.models import Company
+            company = Company.objects.get(slug=tenant_slug)
+            params['company_name'] = company.name
+            params['tenant_slug'] = tenant_slug
+        except Company.DoesNotExist:
+            params['error'] = 'Company not found.'
 
         return _frontend_auth_redirect('/login.html', **params)
 
+    @extend_schema(
+        request=UnifiedLoginRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request, tenant_slug=None):  # noqa: C901
         """Handle unified login for all company users."""
         from django.utils import timezone
@@ -735,30 +766,20 @@ class UnifiedLoginView(APIView):
         user.last_login_ip = client_ip
         user.save(update_fields=['failed_login_attempts', 'locked_until', 'last_login_ip'])
 
+        redirect_url = '/dashboard.html'
+        if is_platform_user:
+            redirect_url = '/platform/dashboard.html'
+
+        if user.two_factor_enabled:
+            return Response(create_two_factor_challenge(user), status=status.HTTP_200_OK)
+
         AuditLog.log_login(
             user=user,
             ip_address=client_ip,
             user_agent=request.META.get('HTTP_USER_AGENT', '')[:500]
         )
 
-        redirect_url = '/dashboard.html'
-        if is_platform_user:
-            redirect_url = '/platform/dashboard.html'
-
-        if user.two_factor_enabled:
-            temp_token = RefreshToken.for_user(user)
-            temp_token.set_exp(lifetime=timedelta(minutes=5))
-
-            return Response({
-                'requires_2fa': True,
-                'temp_token': str(temp_token.access_token),
-                'message': 'Please enter your 2FA code',
-                'tenant_slug': tenant_slug or (user.company.slug if user.company else None),
-                'company_name': user.company.name if user.company else None,
-            }, status=status.HTTP_200_OK)
-
-        access_token = RefreshToken.for_user(user)
-        access_token.set_exp(lifetime=timedelta(minutes=15))
+        tokens = get_tokens_for_user(user)
 
         company_name = user.company.name if user.company else None
         company_slug = user.company.slug if user.company else None
@@ -779,9 +800,17 @@ class UnifiedLoginView(APIView):
             'can_delete_records': user.can_delete_records(),
             'two_factor_enabled': user.two_factor_enabled,
             'redirect_url': redirect_url,
-            'refresh': str(RefreshToken.for_user(user)),
-            'access': str(access_token.access_token),
+            **tokens,
         }, status=status.HTTP_200_OK)
+
+
+class UnifiedLoginAPIView(UnifiedLoginView):
+    @extend_schema(exclude=True)
+    def get(self, request, tenant_slug=None):
+        return Response(
+            {"detail": "Method GET is not supported on the login API."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
 
 
 class PlatformLoginView(APIView):
@@ -793,10 +822,15 @@ class PlatformLoginView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [LoginThrottle]
 
+    @extend_schema(exclude=True)
     def get(self, request):
         """Show platform login page"""
         return _frontend_auth_redirect('/login.html')
 
+    @extend_schema(
+        request=PasswordLoginRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         """Handle platform operator login"""
         from django.utils import timezone
@@ -875,24 +909,16 @@ class PlatformLoginView(APIView):
         user.last_login_ip = client_ip
         user.save(update_fields=['failed_login_attempts', 'locked_until', 'last_login_ip'])
 
+        if user.two_factor_enabled:
+            return Response(create_two_factor_challenge(user), status=status.HTTP_200_OK)
+
         AuditLog.log_login(
             user=user,
             ip_address=client_ip,
             user_agent=request.META.get('HTTP_USER_AGENT', '')[:500]
         )
 
-        if user.two_factor_enabled:
-            temp_token = RefreshToken.for_user(user)
-            temp_token.set_exp(lifetime=timedelta(minutes=5))
-
-            return Response({
-                'requires_2fa': True,
-                'temp_token': str(temp_token.access_token),
-                'message': 'Please enter your 2FA code',
-            }, status=status.HTTP_200_OK)
-
-        access_token = RefreshToken.for_user(user)
-        access_token.set_exp(lifetime=timedelta(minutes=15))
+        tokens = get_tokens_for_user(user)
 
         return Response({
             'message': 'Login successful',
@@ -904,9 +930,17 @@ class PlatformLoginView(APIView):
             **user_role_flags(user),
             'two_factor_enabled': user.two_factor_enabled,
             'redirect_url': '/platform/dashboard.html',
-            'refresh': str(RefreshToken.for_user(user)),
-            'access': str(access_token.access_token),
+            **tokens,
         }, status=status.HTTP_200_OK)
+
+
+class PlatformLoginAPIView(PlatformLoginView):
+    @extend_schema(exclude=True)
+    def get(self, request):
+        return Response(
+            {'detail': 'Method GET is not supported on the platform login API.'},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
 
 
 class TenantRegisterView(APIView):
@@ -917,6 +951,7 @@ class TenantRegisterView(APIView):
     """
     permission_classes = [permissions.AllowAny]
 
+    @extend_schema(exclude=True)
     def get(self, request, tenant_slug):
         """Show tenant-specific registration page"""
         try:
@@ -949,6 +984,10 @@ class TenantRegisterView(APIView):
         except Company.DoesNotExist:
             return _frontend_auth_redirect('/register.html', error='Company not found.')
 
+    @extend_schema(
+        request=TenantRegisterRequestSerializer,
+        responses={201: OpenApiTypes.OBJECT},
+    )
     def post(self, request, tenant_slug):
         """Register a new user within the tenant"""
         from saas_platform.companies.models import Company

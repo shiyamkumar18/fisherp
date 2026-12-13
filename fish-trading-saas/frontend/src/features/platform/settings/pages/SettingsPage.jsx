@@ -100,7 +100,7 @@ export default function SettingsPage() {
       const [compRes, staffRes, auditRes] = await Promise.all([
           apiClient.get('/companies/details/'),
           apiClient.get('/auth/tenant-users/'),
-          apiClient.get('/platform/audit/logs/?limit=50')
+          apiClient.get('/audit/timeline/')
       ].map(p => p.catch(() => ({ data: [] }))));
 
       if (compRes.data) {

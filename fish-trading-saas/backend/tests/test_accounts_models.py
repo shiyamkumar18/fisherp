@@ -77,16 +77,29 @@ class TestRoleHierarchy:
     """ROLE_HIERARCHY ordering and role_level property."""
 
     def test_platform_operator_has_highest_level(self):
-        assert ROLE_HIERARCHY["platform_operator"] == 6
+        assert ROLE_HIERARCHY["platform_operator"] == max(ROLE_HIERARCHY.values())
 
     def test_platform_support_level(self):
-        assert ROLE_HIERARCHY["platform_support"] == 5
+        assert (
+            ROLE_HIERARCHY["platform_operator"]
+            > ROLE_HIERARCHY["platform_support"]
+            > ROLE_HIERARCHY["tenant_admin"]
+        )
 
     def test_tenant_admin_level(self):
-        assert ROLE_HIERARCHY["tenant_admin"] == 4
+        assert (
+            ROLE_HIERARCHY["tenant_admin"]
+            > ROLE_HIERARCHY["accountant"]
+            > ROLE_HIERARCHY["trader"]
+        )
 
-    def test_store_has_lowest_tenant_level(self):
-        assert ROLE_HIERARCHY["store"] == 1
+    def test_store_is_below_trader_and_above_basic_roles(self):
+        assert (
+            ROLE_HIERARCHY["trader"]
+            > ROLE_HIERARCHY["store"]
+            > ROLE_HIERARCHY["staff"]
+            > ROLE_HIERARCHY["viewer"]
+        )
 
     def test_operator_outranks_tenant_admin(self):
         assert ROLE_HIERARCHY["platform_operator"] > ROLE_HIERARCHY["tenant_admin"]

@@ -390,8 +390,8 @@ class SubscriptionAPITest(APITestCase):
         self.client.force_authenticate(user=self.admin)
         
         data = {'status': 'suspended'}
-        response = self.client.patch(
-            f'/api/subscriptions/{self.subscription.id}/',
+        response = self.client.post(
+            f'/api/platform/advanced-subscriptions/{self.subscription.id}/suspend/',
             data,
             format='json'
         )

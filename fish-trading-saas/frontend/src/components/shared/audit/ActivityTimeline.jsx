@@ -16,7 +16,7 @@ export default function ActivityTimeline({ entityType, entityId }) {
   const fetchTimeline = async () => {
     try {
       setLoading(true);
-      const { data } = await api.get(`/api/audit/timeline/?entity_type=${entityType}&entity_id=${entityId}`);
+      const { data } = await api.get(`/audit/timeline/?entity_type=${entityType}&entity_id=${entityId}`);
       setLogs(data?.results || data || []);
     } catch (err) {
       console.error("Failed to load timeline", err);

@@ -1,82 +1,108 @@
-# =============================================================================
-# FisherP – Staging Docker Compose
-# Near-production environment: PostgreSQL + Redis + Gunicorn + Nginx
-# (No PgBouncer, single web replica, less resources than production)
-#
-# Usage:
-#   cp fish-trading-saas/.env.docker.example .env   # fill in staging values
-#   docker compose -f docker-compose.staging.yml up -d
-# =============================================================================
+# Single-host staging stack. HTTP is for private testing or behind a trusted TLS
+# terminator; do not expose this service directly for public production traffic.
+
+name: fisherp-staging
+
+x-app-environment: &app-environment
+  DJANGO_SETTINGS_MODULE: config.settings_staging
+  DEBUG: "False"
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
+  ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+  DB_NAME: ${DB_NAME:-fisherp_staging}
+  DB_USER: ${DB_USER:-fisherp_user}
+  DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+  DB_CONN_MAX_AGE: "0"
+  USE_PGBOUNCER: "False"
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/2
+  CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0
+  CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/1
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost}
+  CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-http://localhost,http://127.0.0.1}
 
 services:
-
-  # ---------------------------------------------------------------------------
-  # PostgreSQL 15
-  # ---------------------------------------------------------------------------
   postgres:
-    image: postgres:15-alpine
+    image: postgres:15.10-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-fisherp_staging}
       POSTGRES_USER: ${DB_USER:-fisherp_user}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      DB_NAME: ${DB_NAME:-fisherp_staging}
+      DB_USER: ${DB_USER:-fisherp_user}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
     volumes:
       - staging_postgres_data:/var/lib/postgresql/data
       - ./fish-trading-saas/scripts/postgres-init.sh:/docker-entrypoint-initdb.d/01_init.sh:ro
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
     expose:
       - "5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-fisherp_user} -d ${DB_NAME:-fisherp_staging}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 30s
     networks:
-      - staging_net
+      - app
 
-  # ---------------------------------------------------------------------------
-  # Redis – cache + Celery broker
-  # ---------------------------------------------------------------------------
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.2-alpine
     restart: unless-stopped
-    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
     volumes:
       - staging_redis_data:/data
     expose:
       - "6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping"]
       interval: 10s
       timeout: 5s
       retries: 5
     networks:
-      - staging_net
+      - app
 
-  # ---------------------------------------------------------------------------
-  # Django / Gunicorn – single worker replica
-  # ---------------------------------------------------------------------------
+  migrate:
+    build:
+      context: ./fish-trading-saas
+      dockerfile: backend/Dockerfile
+    image: fisherp-backend:${IMAGE_TAG:-staging}
+    restart: "no"
+    environment:
+      <<: *app-environment
+      APP_ROLE: migrate
+      DB_HOST: postgres
+      DB_PORT: "5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - staging_static:/app/staticfiles
+    command: ["true"]
+    networks:
+      - app
+
   web:
     build:
       context: ./fish-trading-saas
       dockerfile: backend/Dockerfile
+    image: fisherp-backend:${IMAGE_TAG:-staging}
     restart: unless-stopped
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings_staging
+      <<: *app-environment
       APP_ROLE: web
-      SECRET_KEY: ${SECRET_KEY}
-      DEBUG: "False"
-      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-staging.fisherp.com,localhost}
-      DB_NAME: ${DB_NAME:-fisherp_staging}
-      DB_USER: ${DB_USER:-fisherp_user}
-      DB_PASSWORD: ${DB_PASSWORD}
       DB_HOST: postgres
       DB_PORT: "5432"
-      DB_CONN_MAX_AGE: ${DB_CONN_MAX_AGE:-600}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
     expose:
       - "8000"
     depends_on:
@@ -84,109 +110,90 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     volumes:
-      - staging_static:/app/staticfiles
+      - staging_static:/app/staticfiles:ro
       - staging_media:/app/media
-      - staging_logs:/app/logs
     healthcheck:
-      test: ["CMD", "curl", "-fs", "http://localhost:8000/health/"]
+      test: ["CMD-SHELL", "curl -fsS -H \"Host: $${ALLOWED_HOSTS%%,*}\" http://localhost:8000/health/"]
       interval: 30s
       timeout: 10s
       start_period: 60s
       retries: 3
     networks:
-      - staging_net
+      - app
 
-  # ---------------------------------------------------------------------------
-  # Celery worker
-  # ---------------------------------------------------------------------------
   celery:
     build:
       context: ./fish-trading-saas
       dockerfile: backend/Dockerfile
+    image: fisherp-backend:${IMAGE_TAG:-staging}
     restart: unless-stopped
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings_staging
+      <<: *app-environment
       APP_ROLE: celery
-      SECRET_KEY: ${SECRET_KEY}
-      DEBUG: "False"
-      DB_NAME: ${DB_NAME:-fisherp_staging}
-      DB_USER: ${DB_USER:-fisherp_user}
-      DB_PASSWORD: ${DB_PASSWORD}
       DB_HOST: postgres
       DB_PORT: "5432"
-      DB_CONN_MAX_AGE: "0"
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
     depends_on:
-      - web
-      - redis
-    volumes:
-      - staging_logs:/app/logs
-    command: celery -A trading.celery:app worker --loglevel=info --concurrency=2
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: ["celery", "-A", "trading.celery:app", "worker", "--loglevel=info", "--concurrency=2"]
     networks:
-      - staging_net
+      - app
 
-  # ---------------------------------------------------------------------------
-  # Celery Beat
-  # ---------------------------------------------------------------------------
   celery-beat:
     build:
       context: ./fish-trading-saas
       dockerfile: backend/Dockerfile
+    image: fisherp-backend:${IMAGE_TAG:-staging}
     restart: unless-stopped
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings_staging
+      <<: *app-environment
       APP_ROLE: celery-beat
-      SECRET_KEY: ${SECRET_KEY}
-      DEBUG: "False"
-      DB_NAME: ${DB_NAME:-fisherp_staging}
-      DB_USER: ${DB_USER:-fisherp_user}
-      DB_PASSWORD: ${DB_PASSWORD}
       DB_HOST: postgres
       DB_PORT: "5432"
-      DB_CONN_MAX_AGE: "0"
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
     depends_on:
-      - web
-      - redis
-    volumes:
-      - staging_logs:/app/logs
-    command: celery -A trading.celery:app beat --loglevel=info
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: ["celery", "-A", "trading.celery:app", "beat", "--loglevel=info"]
     networks:
-      - staging_net
+      - app
 
-  # ---------------------------------------------------------------------------
-  # Nginx – reverse proxy (HTTP only for staging; HTTPS via external LB)
-  # Uses a staging-specific config that omits SSL enforcement.
-  # ---------------------------------------------------------------------------
   nginx:
     build:
-      context: ./fish-trading-saas/nginx
-      dockerfile: Dockerfile
+      context: ./fish-trading-saas
+      dockerfile: nginx/Dockerfile
     restart: unless-stopped
     ports:
-      - "80:80"
+      - "127.0.0.1:8080:8080"
     depends_on:
       web:
         condition: service_healthy
     volumes:
       - staging_static:/var/www/static:ro
-      - staging_media:/var/www/media:ro
       - ./fish-trading-saas/nginx/nginx-staging.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/_nginx-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     networks:
-      - staging_net
+      - app
 
 volumes:
   staging_postgres_data:
   staging_redis_data:
   staging_static:
   staging_media:
-  staging_logs:
 
 networks:
-  staging_net:
-    driver: bridge
+  app:

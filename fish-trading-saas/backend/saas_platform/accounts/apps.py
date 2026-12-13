@@ -7,3 +7,4 @@ class AccountsConfig(AppConfig):
     
     def ready(self):
         import saas_platform.accounts.signals  # noqa: F401
+        import saas_platform.accounts.schema  # noqa: F401

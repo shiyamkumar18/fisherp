@@ -46,7 +46,6 @@ export function RevenueLedger({
               <th className="px-5 py-4">Sub ID</th>
               <th className="px-5 py-4">Plan Tier</th>
               <th className="px-5 py-4">MRR / ARR</th>
-              <th className="px-5 py-4">LTV Contribution</th>
               <th className="px-5 py-4">Billing Health</th>
               <th className="px-5 py-4">Renewal Date</th>
               <th className="px-5 py-4 text-right">Actions</th>
@@ -54,11 +53,6 @@ export function RevenueLedger({
           </thead>
           <tbody className="divide-y divide-white/5">
             {filteredRevenue.map((tenant) => {
-              // Derived/mocked fields for production ledger completeness
-              const ltv = tenant.arr * 3.5; // Estimated LTV
-              const storage = tenant.mrr > 50000 ? "42.5 GB" : "14.2 GB";
-              const isOverdue = tenant.health_score < 70;
-
               return (
                 <tr 
                   key={tenant.tenant_id} 
@@ -67,7 +61,7 @@ export function RevenueLedger({
                 >
                   <td className="px-5 py-4 font-bold text-slate-200">
                     <div className="hover:text-indigo-400 hover:underline text-xs">{tenant.tenant_name}</div>
-                    <span className="text-[9px] text-slate-500 font-mono block mt-0.5">Created: May 2025</span>
+                    <span className="text-[9px] text-slate-500 font-mono block mt-0.5">Tenant ID: {tenant.tenant_id}</span>
                   </td>
                   <td className="px-5 py-4 font-mono text-xs text-slate-500">
                     {tenant.subscription_id || 'N/A'}
@@ -81,14 +75,10 @@ export function RevenueLedger({
                     )}>
                       {tenant.tier}
                     </span>
-                    <span className="text-[9px] text-slate-500 block mt-1 font-mono">{storage}</span>
                   </td>
                   <td className="px-5 py-4">
                     <span className="text-slate-300 font-mono block font-medium">{formatCur(tenant.mrr)}/mo</span>
                     <span className="text-[10px] text-slate-500 block mt-0.5 font-mono">{formatCur(tenant.arr)}/yr</span>
-                  </td>
-                  <td className="px-5 py-4 font-mono font-semibold text-emerald-400">
-                    {formatCur(ltv)}
                   </td>
                   <td className="px-5 py-4">
                     <div className="flex items-center gap-2">
@@ -99,7 +89,7 @@ export function RevenueLedger({
                             tenant.health_score > 80 ? "bg-emerald-500" :
                             tenant.health_score > 50 ? "bg-amber-500" : "bg-rose-500"
                           )}
-                          style={{ width: `${tenant.health_score}%` }}
+                          style={{ width: `${Math.min(100, Math.max(0, Number(tenant.health_score) || 0))}%` }}
                         />
                       </div>
                       <span className="text-xs font-mono text-slate-400">{tenant.health_score}</span>
@@ -157,7 +147,7 @@ export function RevenueLedger({
             })}
             {filteredRevenue.length === 0 && (
               <tr>
-                <td colSpan="8" className="px-5 py-12 text-center text-slate-500 font-medium">
+                <td colSpan="7" className="px-5 py-12 text-center text-slate-500 font-medium">
                   No active ledger records match current filter selections.
                 </td>
               </tr>

@@ -41,10 +41,10 @@ export const useAuthStore = create((set, get) => ({
     persistSession(null);
     set({ session: null, user: null, token: null, impersonation: null, entitlements: [], isHydrated: true });
   },
-  updateAccessToken: (access) => {
+  updateTokens: (access, refresh) => {
     const current = get().session;
     if (!current) return;
-    const next = { ...current, access };
+    const next = { ...current, access, refresh: refresh || current.refresh };
     persistSession(next);
     set({ session: next, token: access });
   },

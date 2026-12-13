@@ -68,7 +68,7 @@ class FinancialOverviewView(APIView):
     - PlatformMaintainer: Can view tenant financials
     - SalesStaff/StoreAccounts: Not allowed
     """
-    permission_classes = [permissions.IsAuthenticated, IsTenantUser, CanViewFinancials]
+    permission_classes = [permissions.IsAuthenticated, IsTenantUser]
     
     def get(self, request):
         user = request.user
@@ -728,7 +728,7 @@ class FilterOptionsView(APIView):
     Get available filter options for the dashboard.
     Returns lists of fish types, buyers, suppliers, and batches.
     """
-    permission_classes = [permissions.IsAuthenticated, IsTenantUser, CanViewFinancials]
+    permission_classes = [permissions.IsAuthenticated, IsTenantUser]
     
     def get(self, request):
         user = request.user

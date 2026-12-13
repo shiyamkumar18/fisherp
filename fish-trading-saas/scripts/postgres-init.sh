@@ -15,14 +15,10 @@ set -euo pipefail
 #   POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD  (set on the postgres service)
 APP_DB="${DB_NAME:-${POSTGRES_DB:-fisherp_prod}}"
 APP_USER="${DB_USER:-${POSTGRES_USER:-fisherp_user}}"
-APP_PASS="${DB_PASSWORD:-${POSTGRES_PASSWORD:-CHANGE_ME}}"
+APP_PASS="${DB_PASSWORD:-${POSTGRES_PASSWORD:-}}"
 
 echo "[postgres-init] Initializing database '$APP_DB' for user '$APP_USER'..."
 
-# Use psql -v to pass values as named variables, then reference them via
-# :'varname' (quoted literal) or :"varname" (quoted identifier) in the SQL.
-# The format() function with %I/%L handles identifier/literal escaping safely,
-# preventing SQL injection even when values contain single quotes or special chars.
 psql -v ON_ERROR_STOP=1 \
      --username "$POSTGRES_USER" \
      --dbname   "$POSTGRES_DB"   \
@@ -31,55 +27,20 @@ psql -v ON_ERROR_STOP=1 \
      -v app_db="$APP_DB"         \
      <<-'EOSQL'
 
-    -- ------------------------------------------------------------------
-    -- 1. Create application user (idempotent)
-    -- Use format(%I/%L) to safely handle special chars in name/password.
-    -- ------------------------------------------------------------------
-    DO $$
-    DECLARE
-        v_user TEXT := :'app_user';
-        v_pass TEXT := :'app_pass';
-    BEGIN
-        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_user) THEN
-            EXECUTE format('CREATE ROLE %I WITH LOGIN PASSWORD %L', v_user, v_pass);
-            RAISE NOTICE 'Created role: %', v_user;
-        ELSE
-            EXECUTE format('ALTER ROLE %I WITH PASSWORD %L', v_user, v_pass);
-            RAISE NOTICE 'Updated password for existing role: %', v_user;
-        END IF;
-    END
-    $$;
+    SELECT format('CREATE ROLE %I WITH LOGIN PASSWORD %L', :'app_user', :'app_pass')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user')
+\gexec
 
-    -- ------------------------------------------------------------------
-    -- 2. Create application database (idempotent)
-    -- ------------------------------------------------------------------
-    DO $$
-    DECLARE
-        v_db   TEXT := :'app_db';
-        v_user TEXT := :'app_user';
-    BEGIN
-        IF NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = v_db) THEN
-            EXECUTE format(
-                'CREATE DATABASE %I OWNER %I ENCODING ''UTF8'' '
-                'LC_COLLATE ''en_US.UTF-8'' LC_CTYPE ''en_US.UTF-8'' TEMPLATE template0',
-                v_db, v_user
-            );
-            RAISE NOTICE 'Created database: %', v_db;
-        END IF;
-    END
-    $$;
+    SELECT format('ALTER ROLE %I WITH PASSWORD %L', :'app_user', :'app_pass')
+    WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user')
+\gexec
 
-    -- ------------------------------------------------------------------
-    -- 3. Grant privileges
-    -- ------------------------------------------------------------------
-    DO $$
-    DECLARE
-        v_db   TEXT := :'app_db';
-        v_user TEXT := :'app_user';
-    BEGIN
-        EXECUTE format('GRANT ALL PRIVILEGES ON DATABASE %I TO %I', v_db, v_user);
-    END
-    $$;
+    SELECT format('CREATE DATABASE %I OWNER %I', :'app_db', :'app_user')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'app_db')
+\gexec
+
+    SELECT format('ALTER DATABASE %I OWNER TO %I', :'app_db', :'app_user')
+\gexec
 
 EOSQL
 
@@ -90,24 +51,12 @@ psql -v ON_ERROR_STOP=1 \
      -v app_user="$APP_USER"     \
      <<-'EOSQL'
 
-    -- ------------------------------------------------------------------
-    -- 4. Enable extensions
-    -- ------------------------------------------------------------------
     CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
     CREATE EXTENSION IF NOT EXISTS "pg_stat_statements";
     CREATE EXTENSION IF NOT EXISTS "btree_gist";
 
-    -- ------------------------------------------------------------------
-    -- 5. Schema ownership
-    -- ------------------------------------------------------------------
-    DO $$
-    DECLARE
-        v_user TEXT := :'app_user';
-    BEGIN
-        EXECUTE format('ALTER SCHEMA public OWNER TO %I', v_user);
-        EXECUTE format('GRANT ALL ON SCHEMA public TO %I', v_user);
-    END
-    $$;
+    ALTER SCHEMA public OWNER TO :"app_user";
+    GRANT ALL ON SCHEMA public TO :"app_user";
 
 EOSQL
 

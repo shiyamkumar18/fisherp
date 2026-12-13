@@ -35,7 +35,7 @@ export function BillingQueue({
             <tr>
               <th className="px-5 py-4">Tenant / Sub ID</th>
               <th className="px-5 py-4">Plan / MRR</th>
-              <th className="px-5 py-4">Invoice / Amount</th>
+              <th className="px-5 py-4">Subscription / Amount</th>
               <th className="px-5 py-4">Retries</th>
               <th className="px-5 py-4">Failure Reason</th>
               <th className="px-5 py-4">Risk Level</th>
@@ -45,18 +45,13 @@ export function BillingQueue({
           </thead>
           <tbody className="divide-y divide-white/5">
             {failedBilling.map((bill) => {
-              // Derived fields for mock dunning enrichment
-              const invoiceNo = bill.invoice_no || `INV-2026-${1000 + bill.id}`;
-              const failureReason = bill.failure_reason || (bill.failed_attempts >= 3 ? "Card expired / Declined" : "Insufficient funds");
-              const riskLevel = bill.failed_attempts >= 3 ? "High" : bill.failed_attempts === 2 ? "Medium" : "Low";
-              const lastRetry = "2 hours ago";
-
               return (
                 <tr key={bill.id} className="hover:bg-white/[0.02] transition-colors group">
                   <td className="px-5 py-4">
                     <button 
                       type="button"
-                      onClick={() => onSelectTenant?.(bill.tenant_id || 1, bill.tenant_name)}
+                      disabled={!bill.tenant_id}
+                      onClick={() => bill.tenant_id && onSelectTenant?.(bill.tenant_id, bill.tenant_name)}
                       className="font-bold text-slate-200 hover:text-indigo-400 text-left hover:underline block truncate max-w-[150px]"
                     >
                       {bill.tenant_name}
@@ -70,26 +65,25 @@ export function BillingQueue({
                     <span className="text-xs text-slate-500 block mt-1 font-mono">{formatCur(bill.amount_due)}/mo</span>
                   </td>
                   <td className="px-5 py-4">
-                    <span className="text-slate-300 block font-medium font-mono text-xs">{invoiceNo}</span>
+                    <span className="text-slate-300 block font-medium font-mono text-xs">{bill.subscription_id || "—"}</span>
                     <span className="text-rose-400 font-bold block font-mono text-xs mt-0.5">{formatCur(bill.amount_due)}</span>
                   </td>
                   <td className="px-5 py-4">
-                    <span className="text-slate-300 font-bold font-mono">{bill.failed_attempts} / 4</span>
-                    <span className="text-[9px] text-slate-500 block mt-0.5">Last: {lastRetry}</span>
+                    <span className="text-slate-300 font-bold font-mono">{bill.failed_attempts}</span>
                   </td>
                   <td className="px-5 py-4">
-                    <span className="text-slate-400 text-xs block max-w-[150px] truncate" title={failureReason}>
-                      {failureReason}
+                    <span className="text-slate-400 text-xs block max-w-[150px] truncate">
+                      {bill.failure_reason || "Not provided by API"}
                     </span>
                   </td>
                   <td className="px-5 py-4">
                     <span className={clsx(
                       "text-[10px] font-bold px-2 py-0.5 rounded-full border",
-                      riskLevel === 'High' ? "bg-rose-500/10 text-rose-400 border-rose-500/20" :
-                      riskLevel === 'Medium' ? "bg-amber-500/10 text-amber-400 border-amber-500/20" :
+                      bill.risk_level === 'High' ? "bg-rose-500/10 text-rose-400 border-rose-500/20" :
+                      bill.risk_level === 'Medium' ? "bg-amber-500/10 text-amber-400 border-amber-500/20" :
                       "bg-slate-800 text-slate-400 border-white/5"
                     )}>
-                      {riskLevel}
+                      {bill.risk_level || "Not provided"}
                     </span>
                   </td>
                   <td className="px-5 py-4">
@@ -99,7 +93,7 @@ export function BillingQueue({
                       bill.status === 'grace_period' ? "bg-amber-500/10 text-amber-400 border-amber-500/20" :
                       "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"
                     )}>
-                      {bill.status.replace('_', ' ')}
+                      {(bill.status || "unknown").replace(/_/g, ' ')}
                     </span>
                   </td>
                   <td className="px-5 py-4 text-right">
@@ -115,6 +109,7 @@ export function BillingQueue({
                       
                       <button 
                         type="button"
+                        disabled={!bill.tenant_id}
                         onClick={() => onSendReminder(bill.id, bill.tenant_name, bill.tenant_id)}
                         className="px-2.5 py-1.5 bg-white/5 text-slate-300 rounded text-xs font-bold border border-white/10 hover:bg-white/10 hover:text-white transition-colors"
                         title="Send reminder notice"
@@ -147,7 +142,9 @@ export function BillingQueue({
                           </button>
                           <button
                             type="button"
-                            onClick={() => onOpenLedger(bill.tenant_id || 1)}
+                            disabled={!bill.tenant_id}
+                            disabled={!bill.tenant_id}
+                            onClick={() => bill.tenant_id && onOpenLedger(bill.tenant_id)}
                             className="w-full text-left px-2.5 py-1.5 rounded hover:bg-white/5 text-slate-300 text-xs font-semibold flex items-center gap-1.5"
                           >
                             <HelpCircle size={11} /> View Ledger

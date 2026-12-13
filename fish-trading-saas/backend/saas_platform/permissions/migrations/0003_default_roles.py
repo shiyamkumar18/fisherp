@@ -330,7 +330,7 @@ ROLE_MATRIX = {
         'settings':      [],
         'customers':     _view,
         'suppliers':     _view,
-        'payments':      [],
+        'payments':      _view,
         'financials':    [],
         'auctions':      _view,
         'fish_trading':  _view,

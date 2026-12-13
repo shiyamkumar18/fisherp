@@ -6,6 +6,7 @@ from tests.factories import UserFactory, CompanyFactory, SubscriptionFactory
 from django.utils import timezone
 from saas_platform.accounts.models_audit import ImpersonationLog
 from business.trading.models import Supplier
+from services.base import BaseService
 
 User = get_user_model()
 pytestmark = pytest.mark.django_db
@@ -114,3 +115,23 @@ def test_platform_support_impersonation_data_access():
     results = resp.data.get("results", resp.data)
     assert len(results) == 1
     assert results[0]["name"] == "John Doe"
+
+
+def test_platform_service_scope_requires_a_verified_impersonation_context():
+    platform_user = UserFactory(role="platform_operator")
+    company = CompanyFactory()
+    supplier = Supplier.objects.create(
+        name="Scoped Supplier",
+        phone="1234567890",
+        company=company,
+    )
+
+    service = BaseService(platform_user)
+    assert service.get_scoped_queryset(Supplier).count() == 0
+
+    platform_user._impersonating = True
+    platform_user.company = company
+    impersonating_service = BaseService(platform_user)
+
+    assert impersonating_service.get_scoped_queryset(Supplier).count() == 1
+    assert impersonating_service.get_create_scope()["company"] == company

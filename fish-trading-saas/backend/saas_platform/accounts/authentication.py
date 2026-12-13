@@ -17,10 +17,17 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenRefreshView
+from rest_framework import serializers
+from drf_spectacular.utils import extend_schema, OpenApiTypes
+from .two_factor_auth import MfaAwareTokenRefreshSerializer
 
 logger = logging.getLogger("accounts.auth")
 
 User = get_user_model()
+
+class LogoutRequestSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
 
 
 class EmailOrUsernameBackend(ModelBackend):
@@ -65,6 +72,10 @@ class LogoutView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=LogoutRequestSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
     def post(self, request):
         refresh_token = request.data.get("refresh")
         if not refresh_token:
@@ -92,3 +103,7 @@ class LogoutView(APIView):
             getattr(request.user, "username", "anonymous"),
         )
         return Response({"detail": "Successfully logged out."}, status=status.HTTP_200_OK)
+
+
+class MfaAwareTokenRefreshView(TokenRefreshView):
+    serializer_class = MfaAwareTokenRefreshSerializer

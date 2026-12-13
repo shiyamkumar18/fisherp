@@ -35,7 +35,8 @@ SOCIALACCOUNT_ADAPTER = "saas_platform.accounts.adapters.CustomSocialAccountAdap
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, os.path.join(BASE_DIR))
 
-# Load .env
+# Load the Compose/root environment first, then the backend-local fallback.
+load_dotenv(BASE_DIR.parent.parent / ".env")
 load_dotenv(BASE_DIR / ".env")
 
 # SECURITY
@@ -118,10 +119,11 @@ MIDDLEWARE = [
     "allauth.account.middleware.AccountMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
-    "saas_platform.accounts.middleware.ImpersonationMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "saas_platform.accounts.middleware.TwoFactorSessionMiddleware",
+    "saas_platform.accounts.middleware.ImpersonationMiddleware",
     "saas_platform.permissions.middleware.PermissionCheckMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -157,35 +159,27 @@ WSGI_APPLICATION = "config.wsgi.application"
 # DATABASE
 # =========================
 
-if DEBUG:
-    _db_name = os.getenv("DB_NAME", "fisherp_dev")
-    _db_user = os.getenv("DB_USER", "fisherp_user")
-    _db_password = os.getenv("DB_PASSWORD", "fisherp_pass")
-    _db_host = os.getenv("DB_HOST", "localhost")
-else:
-    _db_name = os.getenv("DB_NAME")
-    _db_user = os.getenv("DB_USER")
-    _db_password = os.getenv("DB_PASSWORD")
-    _db_host = os.getenv("DB_HOST")
-
+_db_name = os.getenv("DB_NAME")
+_db_user = os.getenv("DB_USER")
+_db_password = os.getenv("DB_PASSWORD")
+_db_host = os.getenv("DB_HOST")
 _db_port = os.getenv("DB_PORT", "5432")
 
-if not DEBUG:
-    _missing_db_env_vars = [
-        var_name
-        for var_name, var_value in [
-            ("DB_NAME", _db_name),
-            ("DB_USER", _db_user),
-            ("DB_PASSWORD", _db_password),
-            ("DB_HOST", _db_host),
-        ]
-        if not var_value
+_missing_db_env_vars = [
+    var_name
+    for var_name, var_value in [
+        ("DB_NAME", _db_name),
+        ("DB_USER", _db_user),
+        ("DB_PASSWORD", _db_password),
+        ("DB_HOST", _db_host),
     ]
-    if _missing_db_env_vars:
-        raise ValueError(
-            "Missing required database environment variable(s) for PostgreSQL: "
-            + ", ".join(_missing_db_env_vars)
-        )
+    if not var_value
+]
+if _missing_db_env_vars:
+    raise ValueError(
+        "Missing required database environment variable(s) for PostgreSQL: "
+        + ", ".join(_missing_db_env_vars)
+    )
 
 # When routing through PgBouncer in transaction mode, persistent connections
 # must be disabled (CONN_MAX_AGE=0).
@@ -204,6 +198,7 @@ DATABASES = {
         "OPTIONS": {
             "connect_timeout": int(os.getenv("DB_CONNECT_TIMEOUT", "10")),
             "application_name": "fisherp",
+            "sslmode": os.getenv("DB_SSLMODE", "disable" if DEBUG else "require"),
         },
     }
 }
@@ -297,13 +292,10 @@ _frontend_paths = [
     BASE_DIR / "frontend",
     BASE_DIR.parent / "frontend",
 ]
-import os
-for path in _frontend_paths:
-    if "dist" in str(path) and not path.exists():
-        os.makedirs(path, exist_ok=True)
-
-STATICFILES_DIRS = _frontend_paths
+STATICFILES_DIRS = [path for path in _frontend_paths if path.is_dir()]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
 
 # =========================
 # CORS & CSRF (DEV ONLY)

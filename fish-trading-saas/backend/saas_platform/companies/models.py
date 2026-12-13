@@ -1,6 +1,7 @@
 from django.db import models
 from django.contrib.auth import get_user_model
 from django.core.validators import FileExtensionValidator
+from django.utils.text import slugify
 
 User = get_user_model()
 
@@ -8,7 +9,7 @@ User = get_user_model()
 class Company(models.Model):
     """Company/Tenant model for the SaaS application"""
     name = models.CharField(max_length=200)
-    slug = models.CharField(max_length=100, unique=True, help_text="URL-friendly company identifier", default="public")
+    slug = models.SlugField(max_length=100, unique=True, blank=True, help_text="URL-friendly company identifier")
     phone = models.CharField(max_length=15, blank=True, null=True)
     email = models.EmailField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -88,6 +89,18 @@ class Company(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            max_length = self._meta.get_field("slug").max_length
+            base_slug = slugify(self.name)[:max_length] or "company"
+            self.slug = base_slug
+            suffix = 2
+            while type(self).objects.filter(slug=self.slug).exclude(pk=self.pk).exists():
+                suffix_text = f"-{suffix}"
+                self.slug = f"{base_slug[:max_length - len(suffix_text)]}{suffix_text}"
+                suffix += 1
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.name

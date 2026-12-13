@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bold, Italic, Code, Link, List, Quote, Sparkles, Eye, Edit3, ShieldAlert, Clock, Tag } from 'lucide-react';
+import { Bold, Italic, Code, Link, List, Quote, Eye, Edit3, ShieldAlert, Clock, Tag } from 'lucide-react';
 import { AttachmentUploader } from './AttachmentUploader';
 import clsx from 'clsx';
 
@@ -18,8 +18,6 @@ export function IssueComposer({
   estimatedSLA
 }) {
   const [activeTab, setActiveTab] = useState('write'); // 'write' or 'preview'
-  const [aiSummary, setAiSummary] = useState(null);
-  const [aiLoading, setAiLoading] = useState(false);
 
   const insertMarkdown = (syntax) => {
     if (activeTab !== 'write') return;
@@ -48,32 +46,6 @@ export function IssueComposer({
     }, 10);
   };
 
-  const handleAiAssist = () => {
-    if (!description.trim()) {
-      alert("Please write something in the description first for AI to analyze!");
-      return;
-    }
-    setAiLoading(true);
-    setTimeout(() => {
-      setAiSummary({
-        summary: `The issue reports a platform failure related to ${subject || 'the specified service'}. Impact is localized but requires immediate attention due to the SLA.`,
-        fixes: [
-          "Check api transaction logs in Datadog.",
-          "Verify if tenant config has valid authorization token.",
-          "Inspect cache keys for Cold Storage latency."
-        ]
-      });
-      setAiLoading(false);
-    }, 1200);
-  };
-
-  const getEstimateTime = () => {
-    if (priority === 'critical') return "30 mins";
-    if (priority === 'high') return "2 hours";
-    if (priority === 'medium') return "12 hours";
-    return "1 day";
-  };
-
   return (
     <div className="col-span-12 lg:col-span-5 bg-[#0d0e12] border border-white/5 rounded-2xl p-6 overflow-y-auto custom-scrollbar flex flex-col max-h-[calc(92vh-178px)] gap-6">
       
@@ -95,7 +67,7 @@ export function IssueComposer({
           </div>
           
           <div className="text-[10px] text-slate-500 flex items-center gap-1 font-mono">
-            <Clock size={11} /> Est: {getEstimateTime()}
+            <Clock size={11} /> Est: {estimatedSLA?.replace(/^SLA:\s*/, "") || "Not configured"}
           </div>
         </div>
 
@@ -186,17 +158,6 @@ export function IssueComposer({
             </div>
           )}
 
-          <div>
-            <button
-              type="button"
-              onClick={handleAiAssist}
-              disabled={aiLoading}
-              className="text-[10px] font-semibold text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 rounded border border-indigo-500/20 flex items-center gap-1 transition-all disabled:opacity-50"
-            >
-              <Sparkles size={11} className={clsx(aiLoading && "animate-spin")} />
-              {aiLoading ? "Analyzing..." : "AI Assist"}
-            </button>
-          </div>
         </div>
 
         {/* Text Area vs Preview Screen */}
@@ -234,33 +195,6 @@ export function IssueComposer({
           </span>
         </div>
       </div>
-
-      {/* AI Assistant Output Card */}
-      {aiSummary && (
-        <div className="bg-indigo-500/[0.03] border border-indigo-500/20 rounded-xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h5 className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider flex items-center gap-1.5">
-              <Sparkles size={12} /> AI Issue Summary
-            </h5>
-            <button 
-              type="button" 
-              onClick={() => setAiSummary(null)} 
-              className="text-slate-500 hover:text-slate-300"
-            >
-              <X size={12} />
-            </button>
-          </div>
-          <p className="text-[11px] text-slate-300 leading-relaxed">{aiSummary.summary}</p>
-          <div className="space-y-1">
-            <p className="text-[9px] font-bold text-slate-400 uppercase">Suggested Fixes</p>
-            {aiSummary.fixes.map((fix, i) => (
-              <p key={i} className="text-[10px] text-indigo-200/90 flex items-start gap-1">
-                <span className="text-indigo-400 font-bold shrink-0">•</span> {fix}
-              </p>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Tags Input */}
       <div className="space-y-1">

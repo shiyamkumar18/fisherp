@@ -1,11 +1,13 @@
 # =============================================================================
 # FisherP – Development Docker Compose
-# PostgreSQL + Redis + hot-reload Django dev server.
+# PostgreSQL + Redis + Django API + React/Vite frontend.
 #
 # Usage:
 #   docker compose up
 #   docker compose exec web python manage.py createsuperuser
 # =============================================================================
+
+name: fisherp-dev
 
 services:
 
@@ -16,19 +18,37 @@ services:
     image: postgres:15-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${DB_NAME:-fisherp_dev}
-      POSTGRES_USER: ${DB_USER:-fisherp_user}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-fisherp_pass}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
     volumes:
       - postgres_dev_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-fisherp_user} -d ${DB_NAME:-fisherp_dev}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-postgres}"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  # Create the application database even when reusing an initialized volume.
+  db-init:
+    image: postgres:15-alpine
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in the root .env}
+      DB_USER: ${DB_USER:?Set DB_USER in the root .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the root .env}
+    volumes:
+      - ./fish-trading-saas/backend/scripts/ensure-database.sql:/ensure-database.sql:ro
+    command: ["sh", "-c", "until pg_isready -d postgres; do sleep 2; done; if PGPASSWORD=\"$${DB_PASSWORD}\" psql -U \"$${DB_USER}\" -v ON_ERROR_STOP=1 -d postgres -v db_name=\"$${DB_NAME}\" -v db_user=\"$${DB_USER}\" -f /ensure-database.sql; then exit 0; else echo 'Application-role precheck failed; using the PostgreSQL bootstrap account.' >&2; psql -v ON_ERROR_STOP=1 -d postgres -v db_name=\"$${DB_NAME}\" -v db_user=\"$${DB_USER}\" -f /ensure-database.sql; fi"]
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # ---------------------------------------------------------------------------
   # Redis – cache and Celery broker
@@ -40,7 +60,7 @@ services:
     volumes:
       - redis_dev_data:/data
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -57,28 +77,37 @@ services:
     restart: unless-stopped
     environment:
       DJANGO_SETTINGS_MODULE: config.settings
-      SECRET_KEY: ${SECRET_KEY:-dev-only-insecure-key-change-in-production}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the root .env}
       DEBUG: "True"
+      DEMO_USERS_ENABLED: "true"
       ALLOWED_HOSTS: "localhost,127.0.0.1,web"
-      DB_NAME: ${DB_NAME:-fisherp_dev}
-      DB_USER: ${DB_USER:-fisherp_user}
-      DB_PASSWORD: ${DB_PASSWORD:-fisherp_pass}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in the root .env}
+      DB_USER: ${DB_USER:?Set DB_USER in the root .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the root .env}
       DB_HOST: postgres
       DB_PORT: "5432"
+      DB_SSLMODE: disable
+      TEST_DB_NAME: ${TEST_DB_NAME:-test_fisherp_db}
+      TEST_DB_USER: ${TEST_DB_USER:-fisherp_test_runner}
+      TEST_DB_PASSWORD: ${TEST_DB_PASSWORD:-}
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
+      FISHERP_DEMO_CREDENTIALS_FILE: /workspace/docs/local_demo_credentials.txt
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     volumes:
       # Hot-reload: mount the source code into the container
       - ./fish-trading-saas/backend:/app
       - ./fish-trading-saas/frontend:/app/frontend
+      - ./docs:/workspace/docs
       - dev_static:/app/staticfiles
       - dev_media:/app/media
     # Override the default Gunicorn CMD with Django's dev server
@@ -100,23 +129,28 @@ services:
     restart: unless-stopped
     environment:
       DJANGO_SETTINGS_MODULE: config.settings
-      SECRET_KEY: ${SECRET_KEY:-dev-only-insecure-key-change-in-production}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the root .env}
       DEBUG: "True"
-      DB_NAME: ${DB_NAME:-fisherp_dev}
-      DB_USER: ${DB_USER:-fisherp_user}
-      DB_PASSWORD: ${DB_PASSWORD:-fisherp_pass}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in the root .env}
+      DB_USER: ${DB_USER:?Set DB_USER in the root .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the root .env}
       DB_HOST: postgres
       DB_PORT: "5432"
+      DB_SSLMODE: disable
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
       APP_ROLE: celery
     depends_on:
-      - web
-      - redis
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
       - ./fish-trading-saas/backend:/app
-    command: celery -A trading.celery:app worker --loglevel=info --concurrency=2
+    command: celery -A business.trading.celery:app worker --loglevel=info --concurrency=2
+    healthcheck:
+      disable: true
 
   # ---------------------------------------------------------------------------
   # Celery Beat – periodic task scheduler
@@ -128,26 +162,48 @@ services:
     restart: unless-stopped
     environment:
       DJANGO_SETTINGS_MODULE: config.settings
-      SECRET_KEY: ${SECRET_KEY:-dev-only-insecure-key-change-in-production}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the root .env}
       DEBUG: "True"
-      DB_NAME: ${DB_NAME:-fisherp_dev}
-      DB_USER: ${DB_USER:-fisherp_user}
-      DB_PASSWORD: ${DB_PASSWORD:-fisherp_pass}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in the root .env}
+      DB_USER: ${DB_USER:?Set DB_USER in the root .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the root .env}
       DB_HOST: postgres
       DB_PORT: "5432"
+      DB_SSLMODE: disable
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
       APP_ROLE: celery-beat
     depends_on:
-      - web
-      - redis
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
       - ./fish-trading-saas/backend:/app
-    command: celery -A trading.celery:app beat --loglevel=info
+    command: celery -A business.trading.celery:app beat --loglevel=info
+    healthcheck:
+      disable: true
+
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    environment:
+      VITE_DJANGO_URL: http://web:8000
+      VITE_POLLING: "true"
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      web:
+        condition: service_healthy
+    volumes:
+      - ./fish-trading-saas/frontend:/app
+      - frontend_node_modules:/app/node_modules
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
 
 volumes:
   postgres_dev_data:
   redis_dev_data:
   dev_static:
   dev_media:
+  frontend_node_modules:

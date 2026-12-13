@@ -285,7 +285,9 @@ class SupplierModelTest(TestCase):
     """Test Supplier model"""
     
     def setUp(self):
+        self.company = Company.objects.create(name="Supplier Test Company")
         self.supplier = Supplier.objects.create(
+            company=self.company,
             name="John Fisher",
             phone="1234567890",
             supplier_type="individual",
@@ -308,7 +310,9 @@ class BuyerModelTest(TestCase):
     """Test Buyer model"""
     
     def setUp(self):
+        self.company = Company.objects.create(name="Buyer Test Company")
         self.buyer = Buyer.objects.create(
+            company=self.company,
             name="Seafood Restaurant",
             phone="9876543210",
             buyer_type="restaurant",
@@ -343,7 +347,11 @@ class PurchaseBatchModelTest(TestCase):
             unit_type="kg",
             tenant=self.tenant
         )
-        self.supplier = Supplier.objects.create(name="Test Supplier")
+        self.supplier = Supplier.objects.create(
+            name="Test Supplier",
+            tenant=self.tenant,
+            company=self.tenant.company,
+        )
         
         self.batch = PurchaseBatch.objects.create(
             purchase_type="auction",
@@ -354,7 +362,8 @@ class PurchaseBatchModelTest(TestCase):
             price_per_kg=Decimal("50.00"),
             labour_cost=Decimal("100.00"),
             ice_cost=Decimal("50.00"),
-            transport_cost=Decimal("200.00")
+            transport_cost=Decimal("200.00"),
+            tenant=self.tenant,
         )
     
     def test_batch_creation(self):
@@ -381,8 +390,16 @@ class SaleModelTest(TestCase):
             unit_type="kg",
             tenant=self.tenant
         )
-        self.supplier = Supplier.objects.create(name="Sale Supplier")
-        self.buyer = Buyer.objects.create(name="Sale Buyer")
+        self.supplier = Supplier.objects.create(
+            name="Sale Supplier",
+            tenant=self.tenant,
+            company=self.tenant.company,
+        )
+        self.buyer = Buyer.objects.create(
+            name="Sale Buyer",
+            tenant=self.tenant,
+            company=self.tenant.company,
+        )
         
         self.batch = PurchaseBatch.objects.create(
             purchase_type="direct",
@@ -390,7 +407,8 @@ class SaleModelTest(TestCase):
             fish=self.fish,
             number_of_packages=20,
             package_weight=Decimal("37.00"),
-            price_per_kg=Decimal("40.00")
+            price_per_kg=Decimal("40.00"),
+            tenant=self.tenant,
         )
         
         self.sale = Sale.objects.create(
@@ -398,7 +416,8 @@ class SaleModelTest(TestCase):
             buyer=self.buyer,
             number_of_packages_sold=5,
             selling_weight_per_package=Decimal("27.00"),
-            selling_price_per_kg=Decimal("60.00")
+            selling_price_per_kg=Decimal("60.00"),
+            tenant=self.tenant,
         )
     
     def test_sale_creation(self):
@@ -424,7 +443,11 @@ class InventoryModelTest(TestCase):
             unit_type="kg",
             tenant=self.tenant
         )
-        self.supplier = Supplier.objects.create(name="Inv Supplier")
+        self.supplier = Supplier.objects.create(
+            name="Inv Supplier",
+            tenant=self.tenant,
+            company=self.tenant.company,
+        )
         
         self.batch = PurchaseBatch.objects.create(
             purchase_type="direct",
@@ -432,7 +455,8 @@ class InventoryModelTest(TestCase):
             fish=self.fish,
             number_of_packages=15,
             package_weight=Decimal("37.00"),
-            price_per_kg=Decimal("45.00")
+            price_per_kg=Decimal("45.00"),
+            tenant=self.tenant,
         )
         
         self.inventory = Inventory.objects.create(
@@ -442,7 +466,8 @@ class InventoryModelTest(TestCase):
             remaining_packages=15,
             initial_weight_kg=Decimal("555.00"),  # 15 * 37
             remaining_weight_kg=Decimal("555.00"),
-            reorder_level=5
+            reorder_level=5,
+            tenant=self.tenant,
         )
     
     def test_inventory_creation(self):
@@ -893,6 +918,7 @@ class PaymentAPITest(APITestCase):
     
     def test_approve_payment_endpoint(self):
         """Test payment approval endpoint"""
+        self.payment.status = 'pending_approval'
         self.payment.approval_status = 'pending'
         self.payment.save()
         
@@ -900,9 +926,11 @@ class PaymentAPITest(APITestCase):
         response = self.client.post(url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['approval_status'], 'approved')
+        self.assertEqual(response.data['status'], 'approved')
     
     def test_reject_payment_endpoint(self):
         """Test payment rejection endpoint"""
+        self.payment.status = 'pending_approval'
         self.payment.approval_status = 'pending'
         self.payment.save()
         
@@ -910,6 +938,7 @@ class PaymentAPITest(APITestCase):
         response = self.client.post(url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['approval_status'], 'rejected')
+        self.assertEqual(response.data['status'], 'draft')
 
 
 class InventoryAPITest(APITestCase):
@@ -1319,11 +1348,14 @@ class SupplierModelMethodTest(TestCase):
     """Test supplier model methods"""
     
     def setUp(self):
+        self.tenant = User.objects.create_user(username='supplier_method', password='test123')
         self.supplier = Supplier.objects.create(
             name="Method Test Supplier",
             phone="1234567890",
             supplier_type="individual",
-            credit_limit=Decimal("10000.00")
+            credit_limit=Decimal("10000.00"),
+            tenant=self.tenant,
+            company=self.tenant.company,
         )
     
     def test_update_credit_balance(self):
@@ -1336,7 +1368,7 @@ class SupplierModelMethodTest(TestCase):
     
     def test_update_outstanding(self):
         """Test outstanding amount update"""
-        tenant = User.objects.create_user(username='outstanding_test', password='test123')
+        tenant = self.tenant
         category = FishCategory.objects.create(name="Out Cat")
         fish = Fish.objects.create(name="Out Fish", category=category, unit_type="kg", tenant=tenant)
         
@@ -1371,11 +1403,14 @@ class BuyerModelMethodTest(TestCase):
     """Test buyer model methods"""
     
     def setUp(self):
+        self.tenant = User.objects.create_user(username='buyer_method', password='test123')
         self.buyer = Buyer.objects.create(
             name="Method Test Buyer",
             phone="1234567890",
             buyer_type="restaurant",
-            credit_limit=Decimal("10000.00")
+            credit_limit=Decimal("10000.00"),
+            tenant=self.tenant,
+            company=self.tenant.company,
         )
     
     def test_update_credit_balance(self):
@@ -1388,13 +1423,17 @@ class BuyerModelMethodTest(TestCase):
     
     def test_get_total_pending(self):
         """Test total pending calculation"""
-        tenant = User.objects.create_user(username='pending_test', password='test123')
+        tenant = self.tenant
         category = FishCategory.objects.create(name="Pen Cat")
         fish = Fish.objects.create(name="Pen Fish", category=category, unit_type="kg", tenant=tenant)
         
         batch = PurchaseBatch.objects.create(
             purchase_type="direct",
-            supplier=Supplier.objects.create(name="S"),
+            supplier=Supplier.objects.create(
+                name="S",
+                tenant=tenant,
+                company=tenant.company,
+            ),
             fish=fish,
             number_of_packages=10,
             package_weight=Decimal("20.00"),
@@ -1429,7 +1468,11 @@ class PurchaseBatchModelMethodTest(TestCase):
             unit_type="kg",
             tenant=self.tenant
         )
-        self.supplier = Supplier.objects.create(name="Batch Supplier")
+        self.supplier = Supplier.objects.create(
+            name="Batch Supplier",
+            tenant=self.tenant,
+            company=self.tenant.company,
+        )
         
         self.batch = PurchaseBatch.objects.create(
             purchase_type="auction",
@@ -1472,8 +1515,16 @@ class SaleModelMethodTest(TestCase):
             unit_type="kg",
             tenant=self.tenant
         )
-        self.supplier = Supplier.objects.create(name="Sale Method Supplier")
-        self.buyer = Buyer.objects.create(name="Sale Method Buyer")
+        self.supplier = Supplier.objects.create(
+            name="Sale Method Supplier",
+            tenant=self.tenant,
+            company=self.tenant.company,
+        )
+        self.buyer = Buyer.objects.create(
+            name="Sale Method Buyer",
+            tenant=self.tenant,
+            company=self.tenant.company,
+        )
         
         self.batch = PurchaseBatch.objects.create(
             purchase_type="direct",
@@ -1523,7 +1574,11 @@ class InventoryModelMethodTest(TestCase):
             unit_type="kg",
             tenant=self.tenant
         )
-        self.supplier = Supplier.objects.create(name="Inv Method Supplier")
+        self.supplier = Supplier.objects.create(
+            name="Inv Method Supplier",
+            tenant=self.tenant,
+            company=self.tenant.company,
+        )
         
         self.batch = PurchaseBatch.objects.create(
             purchase_type="direct",
@@ -1582,7 +1637,11 @@ class InventoryConcurrencyTest(TestCase):
             unit_type="kg",
             tenant=self.tenant
         )
-        self.supplier = Supplier.objects.create(name="Concurrent Supplier")
+        self.supplier = Supplier.objects.create(
+            name="Concurrent Supplier",
+            tenant=self.tenant,
+            company=self.tenant.company,
+        )
         self.batch = PurchaseBatch.objects.create(
             purchase_type="direct",
             supplier=self.supplier,
@@ -1904,6 +1963,46 @@ class RoleBasedTradingVisibilityAPITest(APITestCase):
         self.assertEqual({item['payment_type'] for item in self._results(payments_response)}, {
             'purchase', 'advance'
         })
+
+    def test_store_default_role_can_view_purchase_payments_without_edit_access(self):
+        from saas_platform.permissions.models import Role, TenantRole
+
+        role = Role.objects.get(name='Store / Inventory Staff')
+        self.store.tenant_role = TenantRole.objects.create(
+            tenant=self.company_a,
+            role=role,
+        )
+        self.store.save(update_fields=['tenant_role'])
+
+        payments_response = self._get(self.store, '/api/trading/payments/')
+        self.assertEqual(payments_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {item['payment_type'] for item in self._results(payments_response)},
+            {'purchase', 'advance'},
+        )
+
+        client = APIClient()
+        client.force_authenticate(user=self.store)
+        approve_response = client.post(
+            f'/api/trading/payments/{self.purchase_payment.id}/approve/',
+            {},
+            format='json',
+        )
+        self.assertEqual(approve_response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_trader_can_view_but_not_approve_sale_payments(self):
+        self.sale_payment.status = 'pending_approval'
+        self.sale_payment.save(update_fields=['status'])
+
+        client = APIClient()
+        client.force_authenticate(user=self.trader)
+        response = client.post(
+            f'/api/trading/payments/{self.sale_payment.id}/approve/',
+            {},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_platform_operator_cannot_access_trading_data_without_impersonation(self):
         sales_response = self._get(self.platform_operator, '/api/trading/sales/')

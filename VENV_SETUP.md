@@ -164,7 +164,9 @@ export DB_PORT=5432
 ./scripts/start-dev.sh
 ```
 
-If you are using Docker Compose, the default `docker-compose.yml` and `docker-compose.postgres.yml` stacks are already configured to wire the backend to a PostgreSQL service.
+If you prefer Docker Compose, use the root `docker-compose.yml` for local
+development. Separate `docker-compose.staging.yml` and
+`docker-compose.prod.yml` files are provided for deployment environments.
 
 ---
 

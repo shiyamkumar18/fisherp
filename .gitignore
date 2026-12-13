@@ -5,6 +5,7 @@
 .env.local
 .env.production
 .env.*
+!.env.example
 .env.*.local
 .envrc
 *.pem
@@ -51,9 +52,10 @@ node_modules/
 **/node_modules/
 **/.vite/
 *.tgz
+backups/
+docs/local_demo_credentials.txt
 
 # Local runtime artifacts
 .blackbox/
 appendonlydir/
 fish-trading-saas/backend/appendonlydir/
-

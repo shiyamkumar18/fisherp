@@ -1,26 +1,37 @@
 # =============================================================================
-# FisherP – Nginx Container Dockerfile
-# Standalone Nginx image for the fish-trading-saas/nginx directory
+# FisherP – build the React app and serve it with Nginx
 # =============================================================================
 
-FROM nginx:1.27-alpine
+FROM node:22.15.0-alpine AS frontend-builder
 
-# Remove the default configuration
+WORKDIR /app
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend/ ./
+RUN npm run build
+
+FROM nginx:1.28.0-alpine
+
 RUN rm /etc/nginx/conf.d/default.conf
 
-# Copy site configuration files
-COPY nginx.conf /etc/nginx/nginx.conf
-COPY ssl.conf /etc/nginx/conf.d/ssl.conf
-COPY proxy_params.conf /etc/nginx/conf.d/proxy_params.conf
+COPY nginx/nginx.conf /etc/nginx/nginx.conf
+COPY nginx/ssl.conf /etc/nginx/conf.d/ssl.conf
+COPY nginx/proxy_params.conf /etc/nginx/conf.d/proxy_params.conf
+COPY nginx/app-routes.conf /etc/nginx/app-routes.conf
+COPY --from=frontend-builder /app/dist /usr/share/nginx/html
 
-# Create directories for SSL certificates and served files
 RUN mkdir -p /etc/nginx/ssl \
              /var/www/static \
-             /var/www/media
+    && chown -R nginx:nginx /etc/nginx/ssl /var/www /usr/share/nginx/html \
+                            /var/cache/nginx /var/log/nginx /tmp
 
-EXPOSE 80 443
+USER nginx
+
+EXPOSE 8080 8443
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -q -O - http://localhost/health/ > /dev/null 2>&1 || exit 1
+    CMD wget -q -O /dev/null http://localhost:8080/_nginx-health || exit 1
 
 CMD ["nginx", "-g", "daemon off;"]

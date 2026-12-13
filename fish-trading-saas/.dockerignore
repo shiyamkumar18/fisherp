@@ -44,6 +44,8 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+**/.env
+**/.env.*
 
 # Legacy SQLite database files
 *.sqlite3
@@ -63,6 +65,7 @@ docs/
 
 # Node.js (frontend, not needed in backend image)
 node_modules/
+node_modules_moved/
 npm-debug.log
 yarn-error.log
 

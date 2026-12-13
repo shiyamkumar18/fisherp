@@ -1,11 +1,8 @@
 """
 Subscription Enforcement Middleware
 
-This middleware ensures that:
-1. Tenant's subscription is active
-2. Subscription hasn't expired
-3. Usage limits are not exceeded
-4. Read and write operations are blocked if subscription is inactive or suspended
+This middleware ensures tenant subscriptions are valid for write operations.
+Read access remains available so tenants can review and export their data.
 """
 
 import logging
@@ -59,6 +56,9 @@ class SubscriptionEnforcementMiddleware:
         if request.user.is_superuser:
             return self.get_response(request)
         if getattr(request.user, 'is_platform_user', False):
+            return self.get_response(request)
+
+        if request.method in {'GET', 'HEAD', 'OPTIONS'}:
             return self.get_response(request)
         
         # Check subscription status

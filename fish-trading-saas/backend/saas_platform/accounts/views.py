@@ -1,5 +1,4 @@
 import random
-from django.conf import settings
 from django.core.cache import cache
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -7,6 +6,7 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import get_user_model
+from .two_factor_auth import create_two_factor_challenge
 
 User = get_user_model()
 
@@ -20,8 +20,6 @@ class SendOTPView(APIView):
         otp = str(random.randint(1000, 9999))
         cache.set(phone, otp, timeout=300)
         # TODO: Integrate with SMS gateway here
-        if settings.DEBUG:
-            print("OTP:", otp)
         return Response({"message": "OTP sent"}, status=status.HTTP_200_OK)
 
 class VerifyOTPView(APIView):
@@ -37,9 +35,15 @@ class VerifyOTPView(APIView):
             return Response({"error": "Invalid OTP"}, status=status.HTTP_400_BAD_REQUEST)
         user, created = User.objects.get_or_create(phone=phone)
         cache.delete(phone)  # Invalidate OTP after use
+        if user.two_factor_enabled:
+            return Response(create_two_factor_challenge(user), status=status.HTTP_200_OK)
+
         refresh = RefreshToken.for_user(user)
+        refresh["mfa_verified"] = False
+        access = refresh.access_token
+        access["mfa_verified"] = False
         return Response({
-            "token": str(refresh.access_token),
+            "token": str(access),
             "user": {
                 "id": user.id,
                 "role": user.role,

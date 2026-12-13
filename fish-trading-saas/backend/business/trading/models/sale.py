@@ -184,40 +184,26 @@ class Sale(models.Model):
         if self.is_returned:
             self.status = 'returned'
 
-        # Synchronize status and payment_status based on payments
-        if self.status not in ['draft', 'pending', 'cancelled', 'returned']:
-            final_amount = self.final_amount or Decimal("0.00")
-            pending_amount = self.pending_amount or Decimal("0.00")
-            amount_received = self.amount_received or Decimal("0.00")
-
-            if final_amount <= 0 or pending_amount <= 0:
-                self.status = 'paid'
-                self.payment_status = 'paid'
-            elif amount_received > 0:
-                self.status = 'partial'
-                self.payment_status = 'partial'
-            else:
-                today = timezone.localdate()
-                due_date = self.due_date
-                if due_date and due_date < today:
-                    self.status = 'overdue'
-                    self.payment_status = 'overdue'
-                else:
-                    self.status = 'approved'
-                    self.payment_status = 'pending'
+        pending_amount = self.pending_amount or Decimal("0.00")
+        amount_received = self.amount_received or Decimal("0.00")
+        if self.status == 'cancelled':
+            self.payment_status = 'pending'
+        elif self.status == 'returned':
+            self.payment_status = 'partial' if amount_received > 0 else 'pending'
+        elif pending_amount <= 0:
+            self.payment_status = 'paid'
+        elif amount_received > 0:
+            self.payment_status = 'partial'
+        elif self.status not in ['draft', 'pending'] and self.due_date and self.due_date < timezone.localdate():
+            self.payment_status = 'overdue'
         else:
-            # For draft, pending, cancelled, returned
-            if self.status == 'draft' or self.status == 'pending':
-                self.payment_status = 'pending'
-            elif self.status == 'cancelled':
-                # payment status can remain pending
-                self.payment_status = 'pending'
-            elif self.status == 'returned':
-                amount_received = self.amount_received or Decimal("0.00")
-                if amount_received > 0:
-                    self.payment_status = 'partial'
-                else:
-                    self.payment_status = 'pending'
+            self.payment_status = 'pending'
+
+        if self.status not in ['draft', 'pending', 'cancelled', 'returned']:
+            if self.payment_status in ['paid', 'partial', 'overdue']:
+                self.status = self.payment_status
+            else:
+                self.status = 'approved'
 
         super().save(*args, **kwargs)
 

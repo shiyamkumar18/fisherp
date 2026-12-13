@@ -13,6 +13,7 @@ class SaleService(BaseService):
     @transaction.atomic
     def create_sale(self, data):
         """Create sale with scoping and atomic guarantees."""
+        data.setdefault('status', 'approved')
         company = data.get('company')
         if not company:
             from business.trading.helpers import _user_company

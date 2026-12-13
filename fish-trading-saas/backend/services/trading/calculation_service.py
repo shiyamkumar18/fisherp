@@ -42,7 +42,9 @@ class CalculationService:
         if total_weight > 0:
             actual_cost_per_kg = round(total_expense / total_weight, 2)
 
-        cost_per_package = round(actual_cost_per_kg * package_weight, 2)
+        cost_per_package = Decimal("0.00")
+        if packages > 0:
+            cost_per_package = round(total_expense / Decimal(str(packages)), 2)
         
         pending_amount = round(total_expense - amount_paid, 2)
         

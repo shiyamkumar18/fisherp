@@ -1,6 +1,6 @@
 from django.urls import path
 from django.contrib.auth import views as auth_views
-from .authentication import LogoutView
+from .authentication import LogoutView, MfaAwareTokenRefreshView
 from .views import (
     DeviceSessionView,
     UserRegistrationView,
@@ -10,10 +10,13 @@ from .views import (
     TwoFactorVerifyView,
     TwoFactorSetupView,
     TwoFactorDisableView,
+    TwoFactorLoginVerifyView,
     TenantLoginView,
     TenantRegisterView,
     UnifiedLoginView,
+    UnifiedLoginAPIView,
     PlatformLoginView,
+    PlatformLoginAPIView,
     ImpersonationAPIView,
     SendOTPView,
     VerifyOTPView,
@@ -36,22 +39,24 @@ urlpatterns = [
     # Legacy endpoints (kept for backward compatibility)
     path("send-otp/", SendOTPView.as_view(), name="send-otp"),
     path("verify-otp/", VerifyOTPView.as_view(), name="verify-otp"),
-    path("auth/login/", UnifiedLoginView.as_view(), name="user-login"),
+    path("auth/login/", UnifiedLoginAPIView.as_view(), name="user-login"),
     path("auth/logout/", LogoutView.as_view(), name="user-logout"),
     path("auth/logout/session/", auth_views.LogoutView.as_view(next_page='/'), name="session-logout"),
+    path("auth/token/refresh/", MfaAwareTokenRefreshView.as_view(), name="token-refresh"),
     path("auth/register/", UserRegistrationView.as_view(), name="user-register"),
     path("auth/profile/", UserProfileView.as_view(), name="user-profile"),
     path("auth/change-password/", ChangePasswordView.as_view(), name="change-password"),
     path("auth/users/", UserListView.as_view(), name="user-list"),
     path("auth/tenant-users/", TenantUserManagementView.as_view(), name="tenant-user-management"),
     path("impersonate/", ImpersonationAPIView.as_view(), name="impersonation"),
-    path("platform/login/", PlatformLoginView.as_view(), name="platform-login-api"),
+    path("platform/login/", PlatformLoginAPIView.as_view(), name="platform-login-api"),
     path("auth/google/", GoogleLogin.as_view(), name="google-login"),
     path("auth/platform-login/", PlatformLoginView.as_view(), name="platform-login-api-legacy"),
     path("login/<str:tenant_slug>/", TenantLoginView.as_view(), name="tenant-login-api"),
     path("register/<str:tenant_slug>/", TenantRegisterView.as_view(), name="tenant-register-api"),
     path("auth/2fa/setup/", TwoFactorSetupView.as_view(), name="2fa-setup"),
     path("auth/2fa/verify/", TwoFactorVerifyView.as_view(), name="2fa-verify"),
+    path("auth/2fa/login/verify/", TwoFactorLoginVerifyView.as_view(), name="2fa-login-verify"),
     path("auth/2fa/disable/", TwoFactorDisableView.as_view(), name="2fa-disable"),
 ]
 urlpatterns += [

@@ -1,4 +1,4 @@
-@import "/home/odoo/fisherp-frontend-modules/node_modules/tailwindcss/index.css";
+@import "tailwindcss";
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap');
 @source "../index.html";
 @source "../src";
@@ -103,7 +103,7 @@
 }
 
 @layer base {
-  @reference "/home/odoo/fisherp-frontend-modules/node_modules/tailwindcss/index.css";
+  @reference "tailwindcss";
 
   * {
     box-sizing: border-box;
@@ -143,7 +143,7 @@
 }
 
 @layer components {
-  @reference "/home/odoo/fisherp-frontend-modules/node_modules/tailwindcss/index.css";
+  @reference "tailwindcss";
 
   /* Glassmorphic panel layout */
   .glass-card {
