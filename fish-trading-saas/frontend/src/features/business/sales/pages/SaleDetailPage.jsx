@@ -15,13 +15,9 @@ import { apiClient } from "@/services/apiClient";
 import { fetchCustomers } from "@/services/customerService";
 import { fetchPurchaseBatches } from "@/services/purchaseService";
 import clsx from "clsx";
+import { formatINR as baseFormatINR } from "@/utils/currency";
 
-const formatINR = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0);
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 export default function SaleDetailPage() {
   const { id } = useParams();
@@ -41,11 +37,13 @@ export default function SaleDetailPage() {
   const [buyers, setBuyers] = useState([]);
   const [batches, setBatches] = useState([]);
 
+  const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+
   // Form State
   const [formState, setFormState] = useState({
     buyer: "",
     batch: "",
-    sale_type: "domestic",
+    sale_type: "retail",
     date: new Date().toISOString().split("T")[0],
     number_of_packages_sold: 0,
     selling_weight_per_package: 0, // Inferred from batch
@@ -67,10 +65,13 @@ export default function SaleDetailPage() {
       setBatches(pData);
       
       if (isNew) {
+        const firstActiveBatch = pData.find(b => b.remaining_packages > 0);
         setFormState(prev => ({
           ...prev,
           buyer: bData[0]?.id || "",
-          batch: pData.find(b => b.remaining_packages > 0)?.id || "",
+          batch: firstActiveBatch?.id || "",
+          number_of_packages_sold: firstActiveBatch ? (Number(prev.number_of_packages_sold) > 0 ? prev.number_of_packages_sold : 1) : 0,
+          selling_weight_per_package: firstActiveBatch?.package_weight || 0,
           delivery_address: bData[0]?.address || ""
         }));
       }
@@ -143,13 +144,16 @@ export default function SaleDetailPage() {
   const actualMaxPackages = isNew ? maxPackages : (maxPackages + (saleData?.number_of_packages_sold || 0));
   
   // Real-time invoice math
-  const dynamicWeightPerPkg = isNew ? (selectedBatch?.package_weight || 0) : formState.selling_weight_per_package;
-  const totalWeight = formState.number_of_packages_sold * dynamicWeightPerPkg;
-  const subtotal = totalWeight * formState.selling_price_per_kg;
-  const discountAmount = subtotal * (Number(formState.discount_percent) / 100);
-  const taxAmount = (subtotal - discountAmount) * (Number(formState.tax_percent) / 100);
+  const packagesSold = Number(formState.number_of_packages_sold) || 0;
+  const dynamicWeightPerPkg = Number(formState.selling_weight_per_package) > 0
+    ? Number(formState.selling_weight_per_package)
+    : (Number(selectedBatch?.package_weight) || 0);
+  const totalWeight = packagesSold * dynamicWeightPerPkg;
+  const subtotal = totalWeight * (Number(formState.selling_price_per_kg) || 0);
+  const discountAmount = subtotal * ((Number(formState.discount_percent) || 0) / 100);
+  const taxAmount = (subtotal - discountAmount) * ((Number(formState.tax_percent) || 0) / 100);
   const finalAmount = subtotal - discountAmount + taxAmount;
-  const pendingAmount = finalAmount - formState.amount_received;
+  const pendingAmount = finalAmount - (Number(formState.amount_received) || 0);
 
   const stockExceeded = formState.number_of_packages_sold > actualMaxPackages;
 
@@ -172,28 +176,59 @@ export default function SaleDetailPage() {
       toast({ message: "Customer and Batch are required.", variant: "error" });
       return;
     }
+    if (packagesSold <= 0) {
+      toast({ message: "Packages sold must be greater than 0.", variant: "error" });
+      return;
+    }
+    if (dynamicWeightPerPkg <= 0) {
+      toast({ message: "Weight per package must be greater than 0.", variant: "error" });
+      return;
+    }
+    if (Number(formState.selling_price_per_kg) < 0) {
+      toast({ message: "Selling price per kg cannot be negative.", variant: "error" });
+      return;
+    }
+    const discountPct = Number(formState.discount_percent) || 0;
+    if (discountPct < 0 || discountPct > 100) {
+      toast({ message: "Discount percentage must be between 0 and 100.", variant: "error" });
+      return;
+    }
+    const taxPct = Number(formState.tax_percent) || 0;
+    if (taxPct < 0 || taxPct > 100) {
+      toast({ message: "Tax percentage must be between 0 and 100.", variant: "error" });
+      return;
+    }
+    const receivedAmt = round2(formState.amount_received);
+    if (receivedAmt < 0) {
+      toast({ message: "Amount received cannot be negative.", variant: "error" });
+      return;
+    }
+    if (receivedAmt > round2(finalAmount)) {
+      toast({ message: "Amount received cannot exceed the final invoice amount.", variant: "error" });
+      return;
+    }
     if (stockExceeded) {
       toast({ message: "Requested package amount exceeds active batch inventory.", variant: "error" });
       return;
     }
+
+    const VALID_SALE_TYPES = ["retail", "wholesale", "bulk", "export"];
+    const normalizedSaleType = VALID_SALE_TYPES.includes(formState.sale_type) ? formState.sale_type : "retail";
     
     setSaving(true);
     try {
       const payload = {
         buyer: Number(formState.buyer),
         batch: Number(formState.batch),
-        sale_type: formState.sale_type,
+        sale_type: normalizedSaleType,
         date: formState.date,
-        number_of_packages_sold: Number(formState.number_of_packages_sold),
-        selling_weight_per_package: dynamicWeightPerPkg,
-        selling_price_per_kg: Number(formState.selling_price_per_kg),
-        total_revenue: subtotal,
-        discount_percent: Number(formState.discount_percent),
-        discount_amount: discountAmount,
-        tax_percent: Number(formState.tax_percent),
-        tax_amount: taxAmount,
-        final_amount: finalAmount,
-        amount_received: Number(formState.amount_received),
+        number_of_packages_sold: packagesSold,
+        selling_weight_per_package: round2(dynamicWeightPerPkg),
+        selling_price_per_kg: round2(formState.selling_price_per_kg),
+        discount_percent: round2(discountPct),
+        discount_amount: 0,
+        tax_percent: round2(taxPct),
+        amount_received: receivedAmt,
         delivery_address: formState.delivery_address,
         notes: formState.notes
       };
@@ -208,7 +243,7 @@ export default function SaleDetailPage() {
         loadSaleData();
       }
     } catch (e) {
-      toast({ message: e?.response?.data?.error || e?.message || "Failed to save invoice.", variant: "error" });
+      toast({ message: e?.message || e?.response?.data?.error || "Failed to save invoice.", variant: "error" });
     } finally {
       setSaving(false);
     }
@@ -234,7 +269,7 @@ export default function SaleDetailPage() {
       toast({ message: successMessage });
       loadSaleData();
     } catch (e) {
-      toast({ message: e?.response?.data?.error || "Action failed.", variant: "error" });
+      toast({ message: e?.message || e?.response?.data?.error || "Action failed.", variant: "error" });
     } finally {
       setActionLoading(null);
     }
@@ -325,8 +360,14 @@ export default function SaleDetailPage() {
                   onChange={(e) => handleBuyerChange(e.target.value)}
                   className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-textPrimary outline-none focus:border-primary disabled:opacity-50"
                 >
+                  <option value="">{buyers.length === 0 ? "No customers found" : "Select customer..."}</option>
                   {buyers.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
+                {isNew && buyers.length === 0 && (
+                  <button type="button" onClick={() => navigate("/dashboard/customers")} className="text-xs font-semibold text-primary hover:underline mt-1">
+                    + Add Customer
+                  </button>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -337,11 +378,13 @@ export default function SaleDetailPage() {
               <div className="space-y-1">
                 <label className="text-xs font-bold text-textSecondary">Sale Type</label>
                 <select disabled={!canEditOverall && !isNew} 
-                  value={formState.sale_type}
+                  value={["retail", "wholesale", "bulk", "export"].includes(formState.sale_type) ? formState.sale_type : "retail"}
                   onChange={(e) => handleInputChange("sale_type", e.target.value)}
                   className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-textPrimary outline-none focus:border-primary disabled:opacity-50"
                 >
-                  <option value="domestic">Domestic Sale</option>
+                  <option value="retail">Retail Sale</option>
+                  <option value="wholesale">Wholesale</option>
+                  <option value="bulk">Bulk Sale</option>
                   <option value="export">International Export</option>
                 </select>
               </div>
@@ -368,19 +411,43 @@ export default function SaleDetailPage() {
                 <label className="text-xs font-bold text-textSecondary">Select Source Batch *</label>
                 <select disabled={(!canEditOverall && !isNew) || !isNew} 
                   value={formState.batch}
-                  onChange={(e) => handleBatchChange(e.target.value)}
+                  onChange={(e) => {
+                    const nextBatchId = e.target.value;
+                    handleBatchChange(nextBatchId);
+                    const nextBatch = batches.find(b => b.id === Number(nextBatchId));
+                    if (nextBatch) {
+                      setFormState(prev => ({
+                        ...prev,
+                        batch: nextBatchId,
+                        selling_weight_per_package: nextBatch.package_weight || 0,
+                        number_of_packages_sold: Number(prev.number_of_packages_sold) > 0 ? prev.number_of_packages_sold : 1,
+                      }));
+                    }
+                  }}
                   className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-textPrimary outline-none focus:border-primary disabled:opacity-50"
                 >
                   {isNew ? (
-                    batches.filter(b => b.remaining_packages > 0).map(b => (
-                      <option key={b.id} value={b.id}>
-                        {b.batch_number} - {b.fish_name} ({b.remaining_packages} pkg remaining at {b.package_weight}kg/pkg)
+                    <>
+                      <option value="">
+                        {batches.filter(b => b.remaining_packages > 0).length === 0
+                          ? "No active stock batches available"
+                          : "Select source batch..."}
                       </option>
-                    ))
+                      {batches.filter(b => b.remaining_packages > 0).map(b => (
+                        <option key={b.id} value={b.id}>
+                          {b.batch_number} - {b.fish_name} ({b.remaining_packages} pkg remaining at {b.package_weight}kg/pkg)
+                        </option>
+                      ))}
+                    </>
                   ) : (
                     <option value={saleData?.batch}>{saleData?.batch_number} - {saleData?.fish_name}</option>
                   )}
                 </select>
+                {isNew && batches.filter(b => b.remaining_packages > 0).length === 0 && (
+                  <button type="button" onClick={() => navigate("/dashboard/purchases/new")} className="text-xs font-semibold text-primary hover:underline mt-1">
+                    + Record Purchase Batch
+                  </button>
+                )}
                 {isNew && selectedBatch && (
                   <p className="text-[10px] font-bold text-textSecondary flex justify-end mt-1">
                     Available Stock: <span className="text-textPrimary ml-1">{maxPackages} packages ({dynamicWeightPerPkg} kg each)</span>
@@ -388,10 +455,10 @@ export default function SaleDetailPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-textSecondary uppercase tracking-wider">Packages Sold *</label>
-                  <Input disabled={!canEditOverall && !isNew} className={`h-12 text-lg font-bold ${stockExceeded ? "border-danger focus:ring-danger/20" : ""}`} type="number" value={formState.number_of_packages_sold} onChange={(e) => handleInputChange("number_of_packages_sold", e.target.value)} required />
+                  <Input disabled={!canEditOverall && !isNew} className={`h-12 text-lg font-bold ${stockExceeded ? "border-danger focus:ring-danger/20" : ""}`} type="number" min="1" value={formState.number_of_packages_sold} onChange={(e) => handleInputChange("number_of_packages_sold", e.target.value)} required />
                   {stockExceeded && (
                     <p className="text-[10px] text-danger font-bold flex items-center gap-0.5 mt-0.5">
                       <AlertCircle size={10} /> Out of Stock (Max: {actualMaxPackages} pkg)
@@ -399,8 +466,12 @@ export default function SaleDetailPage() {
                   )}
                 </div>
                 <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-textSecondary uppercase tracking-wider">Weight / Pkg (Kg) *</label>
+                  <Input disabled={!canEditOverall && !isNew} className="h-12 text-lg font-bold" type="number" step="0.01" min="0.01" value={formState.selling_weight_per_package} onChange={(e) => handleInputChange("selling_weight_per_package", e.target.value)} required />
+                </div>
+                <div className="space-y-1">
                   <label className="text-[10px] font-bold text-textSecondary uppercase tracking-wider">Selling Price / Kg (INR) *</label>
-                  <Input disabled={!canEditOverall && !isNew} className="h-12 text-lg font-bold text-primary" type="number" step="0.01" value={formState.selling_price_per_kg} onChange={(e) => handleInputChange("selling_price_per_kg", e.target.value)} required />
+                  <Input disabled={!canEditOverall && !isNew} className="h-12 text-lg font-bold text-primary" type="number" step="0.01" min="0" value={formState.selling_price_per_kg} onChange={(e) => handleInputChange("selling_price_per_kg", e.target.value)} required />
                 </div>
               </div>
               
@@ -458,7 +529,7 @@ export default function SaleDetailPage() {
                 {canProcessPayment && pKey !== "paid" && (
                   <Button 
                     onClick={() => handleQuickAction("record_payment", "Payment recorded successfully.")}
-                    className="w-full bg-primary hover:bg-primaryHover text-white gap-2 h-11"
+                    className="w-full bg-primary hover:bg-primaryHover text-ctaText gap-2 h-11"
                     loading={actionLoading === "record_payment"}
                   >
                     <IndianRupee size={16} /> Pay

@@ -200,13 +200,13 @@ services:
     command:
       - celery
       - -A
-      - trading.celery:app
+      - business.trading.celery:app
       - worker
       - --loglevel=info
       - --concurrency=4
       - --max-tasks-per-child=1000
     healthcheck:
-      test: ["CMD", "celery", "-A", "trading.celery:app", "inspect", "ping", "--timeout=5"]
+      test: ["CMD", "celery", "-A", "business.trading.celery:app", "inspect", "ping", "--timeout=5"]
       interval: 60s
       timeout: 10s
       start_period: 40s
@@ -234,7 +234,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    command: ["celery", "-A", "trading.celery:app", "beat", "--loglevel=info"]
+    command: ["celery", "-A", "business.trading.celery:app", "beat", "--loglevel=info"]
     cpus: 0.5
     mem_limit: 256m
     networks:

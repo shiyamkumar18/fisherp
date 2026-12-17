@@ -1,7 +1,7 @@
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from saas_platform.accounts.permissions import IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import CanReadOrManageTenants
 from saas_platform.accounts.models_audit import AuditLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription
@@ -11,7 +11,7 @@ class FeatureFlagListView(APIView):
     """
     List all feature flags across the platform.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanReadOrManageTenants]
     
     def get(self, request):
         """List all tenants with their enabled features"""
@@ -78,7 +78,7 @@ class FeatureFlagUpdateView(APIView):
     """
     Enable/disable specific features for a tenant.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanReadOrManageTenants]
     
     def post(self, request, tenant_id):
         feature_name = request.data.get('feature_name')

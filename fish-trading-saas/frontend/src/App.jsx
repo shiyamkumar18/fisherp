@@ -1,21 +1,30 @@
-import { Suspense, lazy, useEffect, useRef } from "react";
+import { Suspense, lazy, useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import AppLayout from "@/layouts/app-layout";
 import ProtectedRoute from "@/components/shared/protected-route";
 import { ErrorBoundary } from "@/components/shared/error-boundary";
 import { ToastProvider } from "@/components/shared/toast-provider";
 import { useAuthStore } from "@/store/authStore";
-import { useUiStore } from "@/store/uiStore";
+import { isPlatformStaffRole } from "@/features/platform/admin/config/platformRbac";
 import Skeleton from "@/components/ui/skeleton";
 import { adminRoutes } from "@/features/platform/admin/routes";
 
+const AppLayout = lazy(() => import("@/layouts/app-layout"));
+
 const LoginPage = lazy(() => import("@/features/platform/auth/pages/LoginPage"));
 const RegisterPage = lazy(() => import("@/features/platform/auth/pages/RegisterPage"));
+const AuthCallback = lazy(() => import("@/features/platform/auth/pages/AuthCallback"));
+const AcceptInvitePage = lazy(() => import("@/features/platform/auth/pages/AcceptInvitePage"));
 const LandingPage = lazy(() => import("@/features/core/landing/pages/LandingPage"));
 const DashboardPage = lazy(() => import("@/features/business/dashboard/pages/DashboardPage"));
 const HomePortal = lazy(() => import("@/features/business/dashboard/pages/HomePortal"));
 
 function DashboardRoot() {
+  const { user, impersonation } = useAuthStore();
+  const isPlatformStaff =
+    Boolean(user?.is_platform_user || isPlatformStaffRole(user?.role)) && !impersonation;
+  if (isPlatformStaff) {
+    return <Navigate to="/admin/dashboard" replace />;
+  }
   const isSimple = localStorage.getItem("is_simple_ux") === "true";
   return isSimple ? <HomePortal /> : <DashboardPage />;
 }
@@ -49,8 +58,6 @@ function Fallback() {
 
 export default function App() {
   const { hydrate } = useAuthStore();
-  const { theme } = useUiStore();
-  const isFirstMount = useRef(true);
 
   useEffect(() => {
     hydrate();
@@ -58,49 +65,34 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-
-    const applyTheme = (withTransition) => {
-      if (withTransition) {
-        root.classList.add("theme-transition");
-      }
-
-      const isDark =
-        theme === "dark" ||
-        (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-
-      if (isDark) {
-        root.classList.add("dark");
-      } else {
-        root.classList.remove("dark");
-      }
-
-      if (withTransition) {
-        return setTimeout(() => {
-          root.classList.remove("theme-transition");
-        }, 300);
-      }
-      return null;
-    };
-
-    const timeoutId = applyTheme(!isFirstMount.current);
-    isFirstMount.current = false;
-
-    if (theme === "system") {
-      const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-      const listener = () => {
-        applyTheme(true);
-      };
-      mediaQuery.addEventListener("change", listener);
-      return () => {
-        if (timeoutId) clearTimeout(timeoutId);
-        mediaQuery.removeEventListener("change", listener);
-      };
+    let saved = null;
+    try {
+      saved = localStorage.getItem("theme");
+    } catch {
+      saved = null;
     }
 
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [theme]);
+    const useLight =
+      saved === "light" ||
+      (saved === "system" &&
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-color-scheme: light)").matches);
+
+    if (useLight) {
+      root.classList.remove("dark");
+      root.style.colorScheme = "light";
+    } else {
+      root.classList.add("dark");
+      root.style.colorScheme = "dark";
+      if (!saved) {
+        try {
+          localStorage.setItem("theme", "dark");
+        } catch {
+          // Ignore storage restrictions.
+        }
+      }
+    }
+  }, []);
 
   return (
     <ToastProvider>
@@ -109,6 +101,8 @@ export default function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/auth/callback" element={<AuthCallback />} />
+          <Route path="/accept-invite" element={<AcceptInvitePage />} />
           <Route
             path="/dashboard"
             element={

@@ -13,7 +13,12 @@ from business.dashboard.models import DailySalesSummary, DailyPurchaseSummary, D
 
 logger = logging.getLogger(__name__)
 
-@shared_task(name='generate_daily_summaries')
+@shared_task(
+    name='generate_daily_summaries',
+    acks_late=True,
+    soft_time_limit=120,
+    time_limit=180,
+)
 def generate_daily_summaries(date_str=None):
     """
     Generate or update daily rollups for Sales, Purchases, and Inventory.
@@ -26,18 +31,27 @@ def generate_daily_summaries(date_str=None):
     else:
         # Default to previous day for overnight batch processing
         target_date = timezone.now().date() - timedelta(days=1)
-        
+
     logger.info(f"Generating daily summaries for date: {target_date}")
-    
+
     companies = Company.objects.filter(is_active=True)
-    
+
     for company in companies:
-        _generate_sales_summary(company, target_date)
-        _generate_purchase_summary(company, target_date)
-        _generate_inventory_summary(company, target_date)
+        try:
+            _generate_sales_summary(company, target_date)
+            _generate_purchase_summary(company, target_date)
+            _generate_inventory_summary(company, target_date)
+        except Exception:
+            logger.exception("Daily summary generation failed for company_id=%s date=%s", company.id, target_date)
+
 
 def _generate_sales_summary(company, target_date):
-    sales = Sale.objects.filter(company=company, date=target_date, is_deleted=False)
+    sales = Sale.objects.filter(
+        company=company,
+        date=target_date,
+        is_deleted=False,
+        is_returned=False,
+    ).exclude(status='cancelled')
     
     agg = sales.aggregate(
         sales_count=Count('id'),
@@ -92,26 +106,23 @@ def _generate_purchase_summary(company, target_date):
 def _generate_inventory_summary(company, target_date):
     # Inventory is cumulative, so a daily snapshot reflects the *current* state at runtime.
     # It evaluates all active inventory rows up to this point.
-    inventories = Inventory.objects.filter(company=company, remaining_packages__gt=0)
-    
+    from django.db.models import Q
+
+    inventories = Inventory.objects.filter(company=company, is_deleted=False, remaining_packages__gt=0)
+
     agg = inventories.aggregate(
-        stock_value=Sum(F('remaining_packages') * F('purchase_batch__cost_per_package'))
+        stock_value=Sum(F('remaining_packages') * F('purchase_batch__cost_per_package')),
+        low_stock_count=Count('id', filter=Q(remaining_packages__lte=F('reorder_level'))),
     )
-    
-    # Low stock count calculation
-    low_stock_count = 0
-    for inv in inventories:
-        if inv.remaining_packages <= inv.reorder_level:
-            low_stock_count += 1
-            
+
     DailyInventorySummary.objects.update_or_create(
         company=company,
         date=target_date,
         defaults={
             'stock_value': agg['stock_value'] or Decimal('0.00'),
-            'low_stock_count': low_stock_count,
-            'spoilage_loss': Decimal('0.00')
-        }
+            'low_stock_count': agg['low_stock_count'] or 0,
+            'spoilage_loss': Decimal('0.00'),
+        },
     )
 
 @shared_task(name='trigger_incremental_rollup_update')

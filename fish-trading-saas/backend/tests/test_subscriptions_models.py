@@ -115,3 +115,8 @@ class TestSubscriptionModel:
         company = CompanyFactory()
         sub = SubscriptionFactory(company=company, expiry_date=None)
         assert sub.days_remaining() is None
+
+    def test_subscription_defaults_currency_to_inr(self):
+        company = CompanyFactory()
+        sub = SubscriptionFactory(company=company)
+        assert sub.currency == "INR"

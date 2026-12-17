@@ -27,7 +27,7 @@ from datetime import timedelta
 import secrets
 import string
 
-from saas_platform.accounts.permissions import IsPlatformOperator, CanUseImpersonation, IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import CanReadOrManageBilling, CanViewBillingOrFinance
 from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier
@@ -46,7 +46,7 @@ class SubscriptionManagementView(APIView):
     - Grant temporary extension
     - View billing history
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewBillingOrFinance]
     
     def get(self, request):
         """List all subscriptions (paginated)"""
@@ -155,7 +155,7 @@ class ExtendSubscriptionView(APIView):
     """
     Grant temporary extension to a subscription.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanReadOrManageBilling]
     
     def post(self, request, tenant_id):
         days = request.data.get('days', 0)

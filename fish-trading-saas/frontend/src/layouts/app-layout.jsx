@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useAuthStore } from "@/store/authStore";
 import { useUiStore } from "@/store/uiStore";
 import { logoutUser } from "@/services/authService";
+import { isPlatformStaffRole } from "@/features/platform/admin/config/platformRbac";
 import {
   LayoutDashboard,
   FileText,
@@ -25,16 +26,40 @@ import {
   ShoppingBag,
   BarChart3,
   MoreHorizontal,
-  Eye
+  Eye,
+  Mic
 } from "lucide-react";
 import VoiceAssistantDrawer from "@/features/voice/components/VoiceAssistantDrawer";
 import { useVoiceStore } from "@/store/voiceStore";
 import { canAccessRoute } from "@/utils/permissions";
 import NotificationBell from "@/components/shared/notifications/NotificationBell";
+import BrandMark from "@/components/shared/BrandMark";
+
+const ROUTE_PREFETCHERS = {
+  "/dashboard": () => import("@/features/business/dashboard/pages/DashboardPage"),
+  "/dashboard/reports": () => import("@/features/business/reports/pages/ReportsPage"),
+  "/dashboard/orders": () => import("@/features/business/orders/pages/OrdersPage"),
+  "/dashboard/sales": () => import("@/features/business/sales/pages/SalesPage"),
+  "/dashboard/purchases": () => import("@/features/business/purchases/pages/PurchasesPage"),
+  "/dashboard/payments": () => import("@/features/business/payments/pages/PaymentsPage"),
+  "/dashboard/products": () => import("@/features/business/products/pages/ProductsPage"),
+  "/dashboard/inventory": () => import("@/features/business/inventory/pages/InventoryPage"),
+  "/dashboard/suppliers": () => import("@/features/business/suppliers/pages/SuppliersPage"),
+  "/dashboard/customers": () => import("@/features/business/customers/pages/CustomersPage"),
+  "/dashboard/profile": () => import("@/features/platform/profile/pages/ProfilePage"),
+  "/dashboard/settings": () => import("@/features/platform/settings/pages/SettingsPage"),
+};
+
+const prefetchedRoutes = new Set();
+const prefetchRoute = (path) => {
+  if (prefetchedRoutes.has(path) || !ROUTE_PREFETCHERS[path]) return;
+  prefetchedRoutes.add(path);
+  ROUTE_PREFETCHERS[path]().catch(() => prefetchedRoutes.delete(path));
+};
 
 export default function AppLayout() {
   const { user, session, logout, entitlements = [], impersonation, endImpersonation } = useAuthStore();
-  const { sidebarOpen, toggleSidebar, closeSidebar, theme, toggleTheme } = useUiStore();
+  const { sidebarOpen, toggleSidebar, closeSidebar } = useUiStore();
   const location = useLocation();
   const navigate = useNavigate();
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -85,19 +110,19 @@ export default function AppLayout() {
     }
   ];
   
-  const role = impersonation?.role || (impersonation ? "tenant_admin" : (user?.role || "guest"));
+  const role = impersonation?.role || (impersonation ? "organization_admin" : (user?.role || "guest"));
   
   // Filter nav groups based on RBAC permissions
   const navGroups = allNavGroups.map(group => ({
     ...group,
-    items: group.items.filter(item => canAccessRoute(role, item.path))
+    items: group.items.filter(item => canAccessRoute(role, item.path, impersonation ? null : user))
   })).filter(group => group.items.length > 0);
 
   const operatorNavGroups = [
     {
       title: "Core",
       items: [
-        { path: "/dashboard", label: "Platform Dashboard", icon: LayoutDashboard }
+        { path: "/admin/dashboard", label: "Platform Dashboard", icon: LayoutDashboard }
       ]
     },
     {
@@ -108,7 +133,7 @@ export default function AppLayout() {
     }
   ];
 
-  const isPlatformStaff = ["platform_operator", "platform_support", "platform_super_admin"].includes(user?.role);
+  const isPlatformStaff = Boolean(user?.is_platform_user || isPlatformStaffRole(user?.role));
   const activeNavGroups = isPlatformStaff && !impersonation ? operatorNavGroups : navGroups;
 
   const currentPath = location.pathname;
@@ -151,25 +176,13 @@ export default function AppLayout() {
       {/* Sidebar Navigation */}
       <aside
         id="app-sidebar"
-        className={`fixed inset-y-0 left-0 z-40 w-64 transform transition-transform duration-300 flex flex-col md:static md:translate-x-0 bg-sidebar border-r border-border ${
+        className={`fixed inset-y-0 left-0 z-40 h-dvh w-64 shrink-0 transform transition-transform duration-300 flex flex-col md:translate-x-0 bg-sidebar border-r border-border ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
         {/* Sidebar Header */}
-        <div className="flex h-16 shrink-0 items-center justify-between border-b border-border px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-white shadow-md shadow-primary/20">
-              <Fish className="h-5 w-5" />
-            </div>
-            <div className="flex flex-col">
-              <span className="text-lg font-extrabold tracking-tight text-textPrimary leading-none">
-                FisherP
-              </span>
-              <span className="text-[10px] font-bold text-primary uppercase tracking-wider">
-                SaaS Portal
-              </span>
-            </div>
-          </div>
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-border px-5">
+          <BrandMark to="/dashboard" subtitle="Trading Portal" size="sm" />
           <button
             type="button"
             onClick={closeSidebar}
@@ -181,10 +194,10 @@ export default function AppLayout() {
         </div>
 
         {/* Sidebar Nav Links */}
-        <nav className="flex-1 overflow-y-auto p-4 space-y-5">
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-5">
           {activeNavGroups.map((group, idx) => (
             <div key={idx} className="space-y-1">
-              <span className="px-4 text-[10px] font-bold uppercase tracking-wider text-textSecondary/50">
+              <span className="block px-4 text-[10px] font-bold uppercase tracking-wider text-textSecondary/50">
                 {group.title}
               </span>
               <div className="space-y-0.5">
@@ -195,13 +208,15 @@ export default function AppLayout() {
                       key={itemIdx}
                       to={item.path}
                       onClick={closeSidebar}
+                      onMouseEnter={() => prefetchRoute(item.path)}
+                      onFocus={() => prefetchRoute(item.path)}
                       className={({ isActive }) =>
-                        isActive ? "sidebar-link sidebar-link-active shadow-sm" : "sidebar-link hover:-translate-y-0.5 hover:shadow-sm"
+                        isActive ? "sidebar-link sidebar-link-active shadow-sm" : "sidebar-link"
                       }
                       end={item.path === "/dashboard"}
                     >
                       <Icon className="h-4 w-4 shrink-0" />
-                      <span>{item.label}</span>
+                      <span className="truncate">{item.label}</span>
                     </NavLink>
                   );
                 })}
@@ -211,7 +226,7 @@ export default function AppLayout() {
         </nav>
 
         {/* Sidebar User Footer */}
-        <div className="border-t border-border p-4 bg-border/10">
+        <div className="shrink-0 border-t border-border p-4 bg-border/10">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary font-bold text-sm">
               {user?.username?.[0]?.toUpperCase() || "U"}
@@ -229,7 +244,7 @@ export default function AppLayout() {
       </aside>
 
       {/* Main Layout Area */}
-      <div className="flex flex-1 flex-col min-w-0">
+      <div className="flex flex-1 flex-col min-w-0 md:pl-64">
         {impersonation && (
           <div className="bg-warning text-warning-foreground px-4 py-2 flex items-center justify-between text-xs font-bold shadow-md z-[60]">
             <div className="flex items-center gap-2 text-white">
@@ -246,7 +261,7 @@ export default function AppLayout() {
         )}
 
         {/* Top Header */}
-        <header className="flex h-16 items-center justify-between border-b border-border bg-surface/85 backdrop-blur-md px-6 sticky top-0 z-50">
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-surface/85 backdrop-blur-md px-6 sticky top-0 z-30">
           <div className="flex items-center gap-4">
             <button
               type="button"
@@ -273,28 +288,6 @@ export default function AppLayout() {
             {/* Notification Bell */}
             <NotificationBell />
 
-            {/* Theme Toggle */}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="rounded-xl p-2 hover:bg-border/30 text-textSecondary hover:text-textPrimary transition-colors cursor-pointer"
-              title={
-                theme === "light"
-                  ? "Theme: Light (Switch to Dark)"
-                  : theme === "dark"
-                  ? "Theme: Dark (Switch to System)"
-                  : "Theme: System (Switch to Light)"
-              }
-            >
-              {theme === "light" ? (
-                <Sun className="h-5 w-5" />
-              ) : theme === "dark" ? (
-                <Moon className="h-5 w-5" />
-              ) : (
-                <Monitor className="h-5 w-5" />
-              )}
-            </button>
-
             {/* User Dropdown Menu */}
             <div className="relative">
               <button
@@ -302,7 +295,7 @@ export default function AppLayout() {
                 onClick={() => setDropdownOpen(!dropdownOpen)}
                 className="flex items-center gap-2 rounded-xl p-1.5 hover:bg-border/20 text-left transition-colors cursor-pointer"
               >
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-white font-extrabold text-sm shadow-sm shadow-primary/20 transition-transform group-hover:scale-105">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-ctaText font-extrabold text-sm shadow-sm transition-transform group-hover:scale-105">
                   {user?.username?.[0]?.toUpperCase() || "U"}
                 </div>
                 <span className="hidden md:inline text-sm font-semibold text-textPrimary">
@@ -363,7 +356,7 @@ export default function AppLayout() {
         </header>
 
         {/* Content Area */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-8 mobile-bottom-safe">
+        <main className="flex-1 p-4 md:p-8 mobile-bottom-safe">
           <motion.div
             key={location.pathname}
             initial={{ opacity: 0, y: 15 }}
@@ -388,7 +381,7 @@ export default function AppLayout() {
                  const isOpen = useVoiceStore.getState().isOpen;
                  toggle(!isOpen);
               }}
-              className="fixed bottom-[88px] md:bottom-8 right-6 z-40 bg-primary text-white w-14 h-14 rounded-full flex items-center justify-center shadow-lg shadow-primary/30 hover:scale-105 active:scale-95 transition-all"
+              className="fixed bottom-[88px] md:bottom-8 right-6 z-40 bg-primary text-ctaText w-14 h-14 rounded-full flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all"
             >
               <Mic className="w-6 h-6" />
             </button>

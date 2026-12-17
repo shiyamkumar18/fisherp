@@ -73,12 +73,27 @@ class IsTenantUser(permissions.BasePermission):
 
 class TenantObjectPermission(permissions.BasePermission):
     """
-    Permission that ensures the object belongs to the user's tenant.
-    This works in conjunction with QuerysetProtectionMixin and is used
-    as a base class for viewsets that need object‑level tenant checks.
+    Object-level permission that ensures the record belongs to the user's company
+    AND falls within their authorized branch boundary (Layer C Scope).
     """
     def has_object_permission(self, request, view, obj):
-        # The queryset already filters to the user's tenant, so object permission is implicitly granted.
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return False
+
+        if getattr(user, "is_platform_user", False) or getattr(user, "is_superuser", False):
+            return bool(is_impersonating(request, user=user))
+
+        obj_company_id = getattr(obj, "company_id", None)
+        if obj_company_id is not None and obj_company_id != getattr(user, "company_id", None):
+            return False
+
+        obj_branch_id = getattr(obj, "branch_id", None)
+        if obj_branch_id is not None:
+            from saas_platform.permissions.registry import get_user_branch_ids, is_user_branch_scoped
+            if is_user_branch_scoped(user):
+                return obj_branch_id in get_user_branch_ids(user)
+
         return True
 
 

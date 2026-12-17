@@ -2,10 +2,11 @@
 import { useOverview } from "../hooks/useAnalytics";
 import Card from "@/components/ui/card";
 import { TrendingUp, TrendingDown, DollarSign, PieChart } from "lucide-react";
+import { formatINR } from "@/utils/currency";
 
 function formatCurrency(amount) {
 	if (typeof amount !== "number") return "-";
-	return `₹${amount.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+	return formatINR(amount, { maximumFractionDigits: 0 });
 }
 
 export default function FinancialCards() {

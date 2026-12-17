@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useToast } from "@/components/shared/toast-provider";
 import { apiClient } from '@/services/apiClient';
+import { useAuthStore } from "@/store/authStore";
 import {
   getCompanies,
   updateTicketStatus,
@@ -9,10 +10,12 @@ import {
   escalateTicket,
   resolveTicket,
   closeTicket,
-  impersonateTenantFromTicket
+  impersonateTenantFromTicket,
+  uploadTicketAttachment,
 } from "../service/adminService";
 
 export function useSupportWorkspace({ isOpen, initialMode, ticket, onClose, onSuccess }) {
+  const { user } = useAuthStore();
   const [workspaceMode, setWorkspaceMode] = useState(initialMode);
   const [activeTicket, setActiveTicket] = useState(null);
 
@@ -234,19 +237,77 @@ export function useSupportWorkspace({ isOpen, initialMode, ticket, onClose, onSu
         toast({ message: "Ticket updated successfully!" });
         setWorkspaceMode('view');
         fetchTicketDetails(activeTicket.id);
+        onSuccess?.();
       } else {
-        if (action === 'assign') payload.assignee_id = 1;
-        await apiClient.post("/support/tickets/", payload);
+        if (action === 'assign' && user?.id) payload.assignee_id = user.id;
+        const created = await apiClient.post("/support/tickets/", payload);
+        const createdId = created?.data?.id;
+        if (createdId && files.length > 0) {
+          for (const f of files) {
+            if (f?.nativeFile) {
+              try {
+                await uploadTicketAttachment(createdId, f.nativeFile);
+              } catch {
+                // Non-blocking attachment warning
+              }
+            }
+          }
+        }
         toast({ message: action === 'draft' ? "Draft saved." : "Ticket dispatched successfully!" });
         localStorage.removeItem('ticket_draft');
-        onSuccess();
+        onSuccess?.();
         onClose();
       }
     } catch (err) {
-      toast({ message: err?.response?.data?.error || "Failed to process operation", variant: "error" });
+      const errData = err?.response?.data;
+      const errMsg =
+        errData?.error ||
+        errData?.detail ||
+        (Array.isArray(errData?.tenant) ? errData.tenant[0] : null) ||
+        "Failed to process operation";
+      toast({ message: errMsg, variant: "error" });
     } finally {
       setLoading(false);
       setActionType(null);
+    }
+  };
+
+  const handleUploadAttachment = async (fileObj) => {
+    if (!activeTicket || !fileObj) return;
+    try {
+      await uploadTicketAttachment(activeTicket.id, fileObj);
+      toast({ message: `Attachment "${fileObj.name}" uploaded.` });
+      fetchTicketDetails(activeTicket.id);
+      onSuccess?.();
+    } catch (err) {
+      toast({ message: err?.response?.data?.error || "Failed to upload attachment", variant: "error" });
+    }
+  };
+
+  const handleAssignAgent = async (assigneeId) => {
+    if (!activeTicket || !assigneeId) return;
+    try {
+      await assignTicket(activeTicket.id, Number(assigneeId));
+      toast({ message: "Ticket assignment updated and audited." });
+      fetchTicketDetails(activeTicket.id);
+      onSuccess?.();
+    } catch (err) {
+      toast({ message: err?.response?.data?.error || "Failed to reassign ticket", variant: "error" });
+    }
+  };
+
+  const handleStatusChange = async (nextStatus) => {
+    if (!activeTicket || !nextStatus || nextStatus === activeTicket.status) return;
+    try {
+      await updateTicketStatus(activeTicket.id, { status: nextStatus });
+      toast({ message: `Ticket status changed to ${nextStatus.replace(/_/g, " ")}.` });
+      fetchTicketDetails(activeTicket.id);
+      onSuccess?.();
+    } catch (err) {
+      toast({
+        message: err?.response?.data?.error || err?.response?.data?.status?.[0] || "Failed to update ticket status",
+        variant: "error",
+      });
     }
   };
 
@@ -256,8 +317,8 @@ export function useSupportWorkspace({ isOpen, initialMode, ticket, onClose, onSu
       toast({ message: isNote ? "Internal note posted" : "Response sent to client" });
       fetchTicketDetails(tktId);
       onSuccess?.();
-    } catch {
-      toast({ message: "Failed to send message", variant: "error" });
+    } catch (err) {
+      toast({ message: err?.response?.data?.error || "Failed to send message", variant: "error" });
     }
   };
 
@@ -267,8 +328,8 @@ export function useSupportWorkspace({ isOpen, initialMode, ticket, onClose, onSu
       toast({ message: "Ticket successfully escalated" });
       fetchTicketDetails(tktId);
       onSuccess?.();
-    } catch {
-      toast({ message: "Failed to escalate ticket", variant: "error" });
+    } catch (err) {
+      toast({ message: err?.response?.data?.error || "Failed to escalate ticket", variant: "error" });
     }
   };
 
@@ -278,8 +339,8 @@ export function useSupportWorkspace({ isOpen, initialMode, ticket, onClose, onSu
       toast({ message: "Ticket marked resolved" });
       fetchTicketDetails(tktId);
       onSuccess?.();
-    } catch {
-      toast({ message: "Failed to resolve ticket", variant: "error" });
+    } catch (err) {
+      toast({ message: err?.response?.data?.error || "Failed to resolve ticket", variant: "error" });
     }
   };
 
@@ -290,20 +351,20 @@ export function useSupportWorkspace({ isOpen, initialMode, ticket, onClose, onSu
       toast({ message: "Ticket closed" });
       fetchTicketDetails(activeTicket.id);
       onSuccess?.();
-    } catch {
-      toast({ message: "Failed to close ticket", variant: "error" });
+    } catch (err) {
+      toast({ message: err?.response?.data?.error || "Failed to close ticket", variant: "error" });
     }
   };
 
   const handleAssignSelf = async () => {
-    if (!activeTicket) return;
+    if (!activeTicket || !user?.id) return;
     try {
-      await assignTicket(activeTicket.id, 1);
+      await assignTicket(activeTicket.id, user.id);
       toast({ message: "Ticket claimed successfully" });
       fetchTicketDetails(activeTicket.id);
       onSuccess?.();
-    } catch {
-      toast({ message: "Failed to assign ticket", variant: "error" });
+    } catch (err) {
+      toast({ message: err?.response?.data?.error || "Failed to assign ticket", variant: "error" });
     }
   };
 
@@ -363,6 +424,9 @@ export function useSupportWorkspace({ isOpen, initialMode, ticket, onClose, onSu
     applyTemplate,
     handleSubmit,
     handleSendMessage,
+    handleAssignAgent,
+    handleStatusChange,
+    handleUploadAttachment,
     handleEscalate,
     handleResolve,
     handleCloseTicket,

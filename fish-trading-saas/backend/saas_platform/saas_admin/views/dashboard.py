@@ -27,7 +27,13 @@ from datetime import timedelta
 import secrets
 import string
 
-from saas_platform.accounts.permissions import IsPlatformOperator, CanUseImpersonation, IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import (
+    CAP_FINANCE_READ,
+    CAP_BILLING_READ,
+    CanAccessCommandOverview,
+    has_platform_capability,
+)
+from saas_platform.accounts.models import PLATFORM_ROLES
 from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier
@@ -56,7 +62,7 @@ class PlatformDashboardView(APIView):
     - Tenant customer list
     - Tenant supplier data
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanAccessCommandOverview]
     
     def get(self, request):
         now = timezone.now()
@@ -80,28 +86,15 @@ class PlatformDashboardView(APIView):
         suspended_tenants = Subscription.objects.filter(status='suspended').values('company').distinct().count()
         
         # ===== REVENUE STATS =====
-        # MRR - Monthly Recurring Revenue (from active subscriptions)
-        # Single query with select_related instead of N+1 loop
-        monthly_subs = active_subscriptions.filter(
-            billing_cycle='monthly'
-        ).select_related('tier')
-        mrr = 0.0
-        for sub in monthly_subs:
-            if sub.tier:
-                mrr += float(sub.tier.price_monthly or 0)
-
-        # Yearly revenue projection
-        yearly_projection = mrr * 12
-
-        # Also add yearly subscriptions
-        yearly_subs = active_subscriptions.filter(
-            billing_cycle='yearly'
-        ).select_related('tier')
-        for sub in yearly_subs:
-            if sub.tier:
-                price_yearly = float(sub.tier.price_yearly or 0)
-                yearly_projection += price_yearly
-                mrr += price_yearly / 12
+        # Single conditional aggregation instead of iterating monthly & yearly querysets
+        rev_agg = active_subscriptions.aggregate(
+            monthly_mrr=Sum('tier__price_monthly', filter=Q(billing_cycle='monthly')),
+            yearly_arr=Sum('tier__price_yearly', filter=Q(billing_cycle='yearly')),
+        )
+        monthly_mrr = rev_agg['monthly_mrr'] or Decimal('0.00')
+        yearly_arr = rev_agg['yearly_arr'] or Decimal('0.00')
+        mrr = float(monthly_mrr + (yearly_arr / Decimal('12')))
+        yearly_projection = float((monthly_mrr * Decimal('12')) + yearly_arr)
         
         # ===== GROWTH STATS =====
         # New signups this month
@@ -144,8 +137,59 @@ class PlatformDashboardView(APIView):
             total=Sum('api_calls_this_month')
         )['total'] or 0
         
-        # Support Incidents
-        active_incidents = SupportTicket.objects.filter(status__in=['open', 'in_progress', 'escalated']).count()
+        # Support Incidents & SLA Metrics (single conditional aggregation query)
+        open_statuses = ['new', 'open', 'in_progress', 'waiting_customer', 'escalated', 'escalated_l2', 'escalated_l3']
+        resolved_statuses = ['resolved', 'closed']
+        ticket_agg = SupportTicket.objects.aggregate(
+            active_incidents=Count('id', filter=Q(status__in=open_statuses)),
+            resolved_tickets=Count('id', filter=Q(status__in=resolved_statuses)),
+            breached_tickets=Count(
+                'id',
+                filter=Q(sla_breach_at__isnull=False, sla_breach_at__lt=now) & ~Q(status__in=resolved_statuses),
+            ),
+            total_sla_tracked=Count('id', filter=Q(sla_breach_at__isnull=False)),
+        )
+        active_incidents = ticket_agg['active_incidents'] or 0
+        resolved_tickets = ticket_agg['resolved_tickets'] or 0
+        breached_tickets = ticket_agg['breached_tickets'] or 0
+        total_sla_tracked = ticket_agg['total_sla_tracked'] or 0
+        sla_compliance_pct = (
+            round(((total_sla_tracked - breached_tickets) / total_sla_tracked) * 100, 1)
+            if total_sla_tracked > 0
+            else None
+        )
+
+        # Trial & Billing Metrics
+        trial_tenants = Subscription.objects.filter(status='trial').values('company').distinct().count()
+        failed_payments = Subscription.objects.filter(
+            Q(status='payment_failed') | Q(failed_payment_count__gt=0)
+        ).count()
+        expiring_soon = Subscription.objects.filter(
+            status='active',
+            expiry_date__gte=now,
+            expiry_date__lte=now + timedelta(days=7),
+        ).count()
+
+        # Tenant Growth Rate (computed only if previous month baseline > 0)
+        tenant_growth_rate = (
+            round(((new_signups_this_month - new_signups_last_month) / new_signups_last_month) * 100, 1)
+            if new_signups_last_month > 0
+            else None
+        )
+
+        # Security Summary (24h failed logins, active impersonations, platform admins)
+        from saas_platform.accounts.models_audit import LoginAttempt
+        one_day_ago = now - timedelta(days=1)
+        failed_logins_24h = LoginAttempt.objects.filter(
+            status='failed',
+            attempted_at__gte=one_day_ago,
+        ).count()
+        active_impersonations = ImpersonationLog.objects.filter(is_active=True).count()
+        active_platform_admins = User.objects.filter(
+            is_active=True,
+            is_suspended=False,
+            role__in=PLATFORM_ROLES,
+        ).count()
         
         # ===== SUBSCRIPTION TIERS BREAKDOWN =====
         # Distinct companies per tier to avoid inflating stats
@@ -168,7 +212,12 @@ class PlatformDashboardView(APIView):
         recent_signups = Company.objects.prefetch_related('subscriptions').order_by('-created_at')[:5]
         recent_signup_list = []
         for company in recent_signups:
-            subscription = Subscription.objects.filter(company=company).order_by('-created_at').first()
+            prefetched_subs = sorted(
+                company.subscriptions.all(),
+                key=lambda s: s.created_at or now,
+                reverse=True,
+            )
+            subscription = prefetched_subs[0] if prefetched_subs else None
             sub_status = subscription.status if subscription else 'none'
             expiry = subscription.expiry_date if subscription else None
             
@@ -202,20 +251,25 @@ class PlatformDashboardView(APIView):
                 'timeRemaining': time_remaining,
             })
             
+        can_see_financials = has_platform_capability(request.user, (CAP_FINANCE_READ, CAP_BILLING_READ))
         return Response({
             # Tenant Stats
             'total_tenants': total_tenants,
             'active_tenants': active_tenants,
+            'trial_tenants': trial_tenants,
             'expired_tenants': expired_tenants,
             'suspended_tenants': suspended_tenants,
             
-            # Revenue Stats
-            'mrr': round(mrr, 2),
-            'yearly_projection': round(yearly_projection, 2),
+            # Revenue Stats (redacted to None for roles without finance/billing visibility)
+            'mrr': round(mrr, 2) if can_see_financials else None,
+            'yearly_projection': round(yearly_projection, 2) if can_see_financials else None,
+            'failed_payments': failed_payments if can_see_financials else None,
+            'expiring_soon': expiring_soon,
             
             # Growth Stats
             'new_signups_this_month': new_signups_this_month,
             'new_signups_last_month': new_signups_last_month,
+            'tenant_growth_rate': tenant_growth_rate,
             'churn_rate': round(churn_rate, 2),
             
             # Usage Stats
@@ -226,7 +280,16 @@ class PlatformDashboardView(APIView):
             
             # Support Stats
             'active_incidents': active_incidents,
+            'resolved_tickets': resolved_tickets,
+            'breached_tickets': breached_tickets,
+            'sla_compliance_pct': sla_compliance_pct,
             'recent_tickets': recent_tickets,
+
+            # Security Stats
+            'failed_logins_24h': failed_logins_24h,
+            'active_impersonations': active_impersonations,
+            'active_platform_admins': active_platform_admins,
+            'refreshed_at': now.isoformat(),
             
             # Breakdown
             'tier_breakdown': tier_breakdown,

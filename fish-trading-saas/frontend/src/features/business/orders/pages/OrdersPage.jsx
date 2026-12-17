@@ -5,19 +5,9 @@ import Button from "@/components/ui/button";
 import { fetchOrders } from "@/services/orderService";
 import { useDebounce } from "@/hooks/useDebounce";
 import { usePermission } from "@/hooks/usePermission";
-import { 
-  FileText, TrendingUp, AlertTriangle, Truck, DollarSign, 
-  Calendar, CheckCircle, Search, HelpCircle, X, SlidersHorizontal,
-  Download, Filter, ChevronDown, Check, Phone, MessageCircle, MoreHorizontal,
-  Eye, CreditCard, Navigation, User, ChevronRight, MapPin, Trash2, Mail
-} from "lucide-react";
+import { formatINR as baseFormatINR } from "@/utils/currency";
 
-const formatINR = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0);
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 const DELIVERY_CLS = {
   pending: "bg-amber-100 text-warning border border-warning/30",
@@ -61,16 +51,25 @@ export default function OrdersPage() {
   const hasDeletePermission = canDelete("orders");
 
   useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
     setError("");
 
-    fetchOrders({ page, search: debouncedQuery, filters })
+    fetchOrders({ page, search: debouncedQuery, filters, signal: controller.signal })
       .then((payload) => {
+        if (controller.signal.aborted) return;
         setRows(payload.results || []);
         setTotal(payload.count || 0);
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (!controller.signal.aborted && !e?.isCanceled && e?.code !== "ERR_CANCELED" && e?.name !== "CanceledError") {
+          setError(e.message);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [page, debouncedQuery, filters]);
 
   const sortedRows = useMemo(() => {

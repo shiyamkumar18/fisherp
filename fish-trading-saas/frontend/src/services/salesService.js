@@ -80,9 +80,9 @@ const parseSale = (s) => {
   return out;
 };
 
-export const fetchSales = async () => {
+export const fetchSales = async ({ signal } = {}) => {
   if (config.useMocks) return salesMockData;
-  const response = await apiClient.get("/sales/");
+  const response = await apiClient.get("/sales/", { signal });
   const raw = response.data?.results || response.data || [];
   return raw.map(parseSale);
 };

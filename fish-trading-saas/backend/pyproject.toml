@@ -38,12 +38,20 @@ exclude = [
 ]
 
 [tool.coverage.run]
+source = ["."]
 omit = [
     "*/migrations/*",
     "*/settings*.py",
     "manage.py",
     "*/admin.py",
     "conftest.py",
+    "tests/*",
+    "*/tests/*",
+    "*/tests.py",
+    "test_*.py",
+    "qa_*.py",
+    ".venv/*",
+    "venv/*",
 ]
 
 [tool.pylint.master]

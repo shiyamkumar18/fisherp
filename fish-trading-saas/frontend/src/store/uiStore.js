@@ -1,27 +1,29 @@
 import { create } from "zustand";
 
+const FORCE_DARK_THEME = "dark";
+
 export const useUiStore = create((set) => ({
   sidebarOpen: false,
   notifications: [],
-  theme: localStorage.getItem("theme") || "system",
+  theme: FORCE_DARK_THEME,
   toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
   closeSidebar: () => set({ sidebarOpen: false }),
   addNotification: (notification) =>
     set((state) => ({ notifications: [notification, ...state.notifications].slice(0, 10) })),
-  setTheme: (theme) => {
-    localStorage.setItem("theme", theme);
-    set({ theme });
-  },
-  toggleTheme: () => set((state) => {
-    let nextTheme;
-    if (state.theme === "light") {
-      nextTheme = "dark";
-    } else if (state.theme === "dark") {
-      nextTheme = "system";
-    } else {
-      nextTheme = "light";
+  setTheme: () => {
+    try {
+      localStorage.setItem("theme", FORCE_DARK_THEME);
+    } catch {
+      // Ignore storage failures in restricted contexts.
     }
-    localStorage.setItem("theme", nextTheme);
-    return { theme: nextTheme };
-  }),
+    set({ theme: FORCE_DARK_THEME });
+  },
+  toggleTheme: () => {
+    try {
+      localStorage.setItem("theme", FORCE_DARK_THEME);
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+    set({ theme: FORCE_DARK_THEME });
+  },
 }));

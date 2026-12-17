@@ -27,7 +27,11 @@ from datetime import timedelta
 import secrets
 import string
 
-from saas_platform.accounts.permissions import IsPlatformOperator, CanUseImpersonation, IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import (
+    IsPlatformOperator,
+    CanAccessCommandOverview,
+    CanAccessNotificationsCenter,
+)
 from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier
@@ -40,7 +44,7 @@ class TenantSearchView(APIView):
     """
     Search tenants by name, slug, email, or phone.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanAccessCommandOverview]
     
     def get(self, request):
         query = request.query_params.get('q', '')
@@ -94,9 +98,9 @@ class TenantSearchView(APIView):
 
 class ResetPasswordView(APIView):
     """
-    Reset tenant admin password.
+    Reset tenant admin password (strictly operator-only).
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
     
     def post(self, request, tenant_id):
         reason = request.data.get('reason', '').strip()
@@ -163,19 +167,19 @@ class ResetPasswordView(APIView):
 
 class ForceLogoutView(APIView):
     """
-    Force logout all users of a tenant.
+    Force logout all users of a tenant (Operator-only, auditable).
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
-    
+    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+
     def post(self, request, tenant_id):
         reason = request.data.get('reason', '').strip()
-        
-        if not reason:
+
+        if not reason or len(reason) < 5:
             return Response(
-                {'error': 'Reason is required'},
+                {'error': 'Audit reason (at least 5 characters) is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
+
         try:
             company = Company.objects.get(id=tenant_id)
         except Company.DoesNotExist:
@@ -183,26 +187,56 @@ class ForceLogoutView(APIView):
                 {'error': 'Tenant not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
-        
-        # Get all users in this tenant
-        tenant_users = User.objects.filter(company=company)
-        count = tenant_users.count()
-        
-        # Logout all (in production, would invalidate sessions)
-        # For now, we just log the action
-        AuditLog.objects.create(
-            user=request.user,
-            tenant=company,
-            action='force_logout',
-            model_name='User',
-            object_repr=f"Force logout {count} users",
-            ip_address=get_client_ip(request),
-            changes={'reason': reason, 'users_affected': count}
-        )
-        
+
+        from django.db import transaction
+        from django.contrib.sessions.models import Session
+        from saas_platform.accounts.models import DeviceSession
+
+        with transaction.atomic():
+            tenant_users = User.objects.filter(company=company)
+            count = tenant_users.count()
+
+            device_sessions = DeviceSession.objects.filter(user__company=company)
+            session_keys = list(device_sessions.values_list('session_key', flat=True))
+            sessions_terminated = len(session_keys)
+            if session_keys:
+                Session.objects.filter(session_key__in=session_keys).delete()
+                device_sessions.delete()
+
+            tokens_revoked = 0
+            try:
+                from rest_framework_simplejwt.token_blacklist.models import (
+                    BlacklistedToken,
+                    OutstandingToken,
+                )
+                outstanding = OutstandingToken.objects.filter(user__company=company)
+                for tok in outstanding:
+                    _, created = BlacklistedToken.objects.get_or_create(token=tok)
+                    if created:
+                        tokens_revoked += 1
+            except Exception:
+                pass
+
+            AuditLog.objects.create(
+                user=request.user,
+                tenant=company,
+                action='force_logout',
+                model_name='User',
+                object_repr=f"Force logout {count} users ({sessions_terminated} sessions, {tokens_revoked} tokens)",
+                ip_address=get_client_ip(request),
+                changes={
+                    'reason': reason,
+                    'users_affected': count,
+                    'sessions_terminated': sessions_terminated,
+                    'tokens_revoked': tokens_revoked,
+                },
+            )
+
         return Response({
-            'message': f'Force logout initiated for {count} users',
+            'message': f'Force logout executed for {company.name} ({count} users, {sessions_terminated} sessions terminated)',
             'users_affected': count,
+            'sessions_terminated': sessions_terminated,
+            'tokens_revoked': tokens_revoked,
         })
 
 
@@ -210,19 +244,19 @@ class SendNotificationView(APIView):
     """
     Send system notification to a tenant.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
-    
+    permission_classes = [permissions.IsAuthenticated, CanAccessNotificationsCenter]
+
     def post(self, request, tenant_id):
-        title = request.data.get('title', '').strip()
+        title = request.data.get('title', '').strip() or 'Platform Notice'
         message = request.data.get('message', '').strip()
-        priority = request.data.get('priority', 'normal')  # normal, high, urgent
-        
-        if not title or not message:
+        priority = request.data.get('priority', 'info')
+
+        if not message:
             return Response(
-                {'error': 'Title and message are required'},
+                {'error': 'Notification message is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
+
         try:
             company = Company.objects.get(id=tenant_id)
         except Company.DoesNotExist:
@@ -230,27 +264,46 @@ class SendNotificationView(APIView):
                 {'error': 'Tenant not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
-        
-        # In production, this would create a notification record
-        # and potentially send email/push notification
+
+        from core.notifications.models import Notification
+        recipients = User.objects.filter(company=company, is_active=True)
+        notifications_created = 0
+        for recipient in recipients:
+            Notification.objects.create(
+                user=recipient,
+                company=company,
+                title=title,
+                message=message,
+                category='system',
+                priority=priority if priority in ('critical', 'high', 'medium', 'low', 'info') else 'info',
+                delivery_type='in_app',
+            )
+            notifications_created += 1
+
         AuditLog.objects.create(
             user=request.user,
             tenant=company,
             action='notification_sent',
             model_name='Notification',
-            object_repr=f"Notification to {company.name}",
+            object_repr=f"Notification '{title}' sent to {company.name}",
             ip_address=get_client_ip(request),
-            changes={'title': title, 'message': message, 'priority': priority}
+            changes={
+                'title': title,
+                'message': message,
+                'priority': priority,
+                'recipients': notifications_created,
+            },
         )
-        
+
         return Response({
-            'message': f'Notification sent to {company.name}',
+            'message': f'Notification delivered to {notifications_created} active users in {company.name}',
+            'recipients': notifications_created,
             'notification': {
                 'title': title,
                 'message': message,
                 'priority': priority,
                 'sent_at': timezone.now().isoformat(),
-            }
+            },
         })
 
 

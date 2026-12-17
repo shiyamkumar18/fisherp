@@ -103,11 +103,16 @@ class Buyer(models.Model):
         self.save(update_fields=['current_credit_balance'])
 
     def get_total_pending(self):
+        annotated_pending = getattr(self, '_annotated_total_pending', None)
+        if annotated_pending is not None:
+            return annotated_pending
         from .sale import Sale
         return Sale.objects.filter(
             buyer=self,
+            is_deleted=False,
+            is_returned=False,
             payment_status__in=['pending', 'partial']
-        ).aggregate(
+        ).exclude(status='cancelled').aggregate(
             total=models.Sum('pending_amount')
         )['total'] or Decimal("0.00")
 

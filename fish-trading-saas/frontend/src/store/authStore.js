@@ -18,6 +18,8 @@ const persistSession = (session) => {
   localStorage.setItem("auth_session", JSON.stringify(session));
 };
 
+let _entitlementsInFlight = null;
+
 export const useAuthStore = create((set, get) => ({
   session: getStoredSession(),
   user: getStoredSession()?.user || null,
@@ -37,7 +39,19 @@ export const useAuthStore = create((set, get) => ({
     set({ session, user: session?.user || null, token: session?.access || null, isHydrated: true });
     get().fetchEntitlements();
   },
+  updateUser: (userPatch) => {
+    const current = get().session;
+    const nextUser = { ...(get().user || current?.user || {}), ...userPatch };
+    if (current) {
+      const nextSession = { ...current, user: nextUser };
+      persistSession(nextSession);
+      set({ session: nextSession, user: nextUser });
+      return;
+    }
+    set({ user: nextUser });
+  },
   logout: () => {
+    _entitlementsInFlight = null;
     persistSession(null);
     set({ session: null, user: null, token: null, impersonation: null, entitlements: [], isHydrated: true });
   },
@@ -49,13 +63,20 @@ export const useAuthStore = create((set, get) => ({
     set({ session: next, token: access });
   },
   fetchEntitlements: async () => {
-    try {
-      const res = await apiClient.get("/subscriptions/my-entitlements/");
-      set({ entitlements: res.data.entitlements || [] });
-    } catch (e) {
-      console.error("Failed to fetch entitlements", e);
-      set({ entitlements: [] });
-    }
+    if (_entitlementsInFlight) return _entitlementsInFlight;
+    _entitlementsInFlight = apiClient
+      .get("/subscriptions/my-entitlements/")
+      .then((res) => {
+        set({ entitlements: res.data.entitlements || [] });
+      })
+      .catch((e) => {
+        console.error("Failed to fetch entitlements", e);
+        set({ entitlements: [] });
+      })
+      .finally(() => {
+        _entitlementsInFlight = null;
+      });
+    return _entitlementsInFlight;
   },
   setImpersonation: (data) => {
     const current = get().session;

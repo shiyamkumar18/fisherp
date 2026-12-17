@@ -47,7 +47,7 @@ export function IssueComposer({
   };
 
   return (
-    <div className="col-span-12 lg:col-span-5 bg-[#0d0e12] border border-white/5 rounded-2xl p-6 overflow-y-auto custom-scrollbar flex flex-col max-h-[calc(92vh-178px)] gap-6">
+    <div className="col-span-12 lg:col-span-5 bg-adminCard border border-adminBorder rounded-2xl p-6 overflow-y-auto custom-scrollbar flex flex-col max-h-[calc(92vh-178px)] gap-6">
       
       {/* Subject & Badges Header */}
       <div className="space-y-3">
@@ -57,35 +57,35 @@ export function IssueComposer({
               "text-[10px] font-bold px-2 py-0.5 rounded border tracking-wider uppercase",
               priority === 'critical' ? "bg-rose-500/10 text-rose-400 border-rose-500/20" :
               priority === 'high' ? "bg-amber-500/10 text-amber-400 border-amber-500/20" :
-              "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"
+              "bg-adminAccentSoft text-adminAccentStrong border-adminAccent/30"
             )}>
               Priority: {priority}
             </span>
-            <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded border border-white/5 uppercase font-medium">
+            <span className="text-[10px] bg-slate-800 text-adminText px-2 py-0.5 rounded border border-adminBorder uppercase font-medium">
               Severity: {severity}
             </span>
           </div>
           
-          <div className="text-[10px] text-slate-500 flex items-center gap-1 font-mono">
+          <div className="text-[10px] text-adminMuted flex items-center gap-1 font-mono">
             <Clock size={11} /> Est: {estimatedSLA?.replace(/^SLA:\s*/, "") || "Not configured"}
           </div>
         </div>
 
         <div className="space-y-1">
-          <label className="text-xs font-semibold text-slate-300">Issue Subject <span className="text-rose-500">*</span></label>
+          <label className="text-xs font-semibold text-adminText">Issue Subject <span className="text-rose-500">*</span></label>
           <input
             type="text"
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
             placeholder="Brief, descriptive title summarizing the issue..."
-            className="w-full bg-white/[0.02] border border-white/10 rounded-lg px-4 py-3 text-sm text-slate-200 focus:outline-none focus:border-indigo-500/80 font-medium placeholder:text-slate-600 transition-all h-12"
+            className="w-full bg-adminCard border border-adminBorder rounded-lg px-4 py-3 text-sm text-adminText focus:outline-none focus:border-adminAccentStrong/80 font-medium placeholder:text-adminMuted transition-all h-12"
           />
         </div>
       </div>
 
       {/* Template Quick Selection */}
       <div className="space-y-1.5">
-        <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Load Template</label>
+        <label className="text-[11px] font-semibold text-adminMuted uppercase tracking-wider">Load Template</label>
         <div className="flex flex-wrap gap-1.5">
           {[
             { label: 'Technical', type: 'technical' },
@@ -100,7 +100,7 @@ export function IssueComposer({
               key={tpl.type}
               type="button"
               onClick={() => applyTemplate(tpl.type)}
-              className="text-[10px] font-medium px-2.5 py-1 bg-white/5 border border-white/10 rounded-md text-slate-300 hover:bg-white/15 hover:text-white transition-colors"
+              className="text-[10px] font-medium px-2.5 py-1 bg-adminElevated border border-adminBorder rounded-md text-adminText hover:bg-white/15 hover:text-adminText transition-colors"
             >
               {tpl.label}
             </button>
@@ -109,16 +109,16 @@ export function IssueComposer({
       </div>
 
       {/* Editor Main Area */}
-      <div className="flex-1 flex flex-col min-h-[500px] border border-white/10 rounded-xl overflow-hidden bg-black/40">
+      <div className="flex-1 flex flex-col min-h-[500px] border border-adminBorder rounded-xl overflow-hidden bg-adminInput">
         {/* Editor Toolbar Header */}
-        <div className="h-11 px-4 border-b border-white/5 bg-[#12141a] flex items-center justify-between shrink-0">
+        <div className="h-11 px-4 border-b border-adminBorder bg-adminCard flex items-center justify-between shrink-0">
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setActiveTab('write')}
               className={clsx(
                 "text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5 transition-colors font-medium",
-                activeTab === 'write' ? "bg-white/10 text-white" : "text-slate-400 hover:text-slate-200"
+                activeTab === 'write' ? "bg-white/10 text-adminText" : "text-adminMuted hover:text-adminText"
               )}
             >
               <Edit3 size={13} /> Write
@@ -128,7 +128,7 @@ export function IssueComposer({
               onClick={() => setActiveTab('preview')}
               className={clsx(
                 "text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5 transition-colors font-medium",
-                activeTab === 'preview' ? "bg-white/10 text-white" : "text-slate-400 hover:text-slate-200"
+                activeTab === 'preview' ? "bg-white/10 text-adminText" : "text-adminMuted hover:text-adminText"
               )}
             >
               <Eye size={13} /> Preview
@@ -136,7 +136,7 @@ export function IssueComposer({
           </div>
 
           {activeTab === 'write' && (
-            <div className="flex items-center gap-2 border-l border-white/5 pl-3">
+            <div className="flex items-center gap-2 border-l border-adminBorder pl-3">
               {[
                 { icon: <Bold size={13} />, action: 'bold', label: 'Bold' },
                 { icon: <Italic size={13} />, action: 'italic', label: 'Italic' },
@@ -150,7 +150,7 @@ export function IssueComposer({
                   type="button"
                   title={btn.label}
                   onClick={() => insertMarkdown(btn.action)}
-                  className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-white/5 rounded transition-colors"
+                  className="p-1.5 text-adminMuted hover:text-adminText hover:bg-adminElevated rounded transition-colors"
                 >
                   {btn.icon}
                 </button>
@@ -168,27 +168,27 @@ export function IssueComposer({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Provide a detailed description of the incident... Use Markdown formatting."
-              className="w-full flex-1 bg-transparent text-slate-300 text-xs focus:outline-none resize-none font-mono placeholder:text-slate-600 min-h-[300px]"
+              className="w-full flex-1 bg-transparent text-adminText text-xs focus:outline-none resize-none font-mono placeholder:text-adminMuted min-h-[300px]"
             />
           ) : (
-            <div className="w-full flex-1 text-slate-300 text-xs font-sans whitespace-pre-wrap leading-relaxed select-text prose prose-invert">
+            <div className="w-full flex-1 text-adminText text-xs font-sans whitespace-pre-wrap leading-relaxed select-text prose prose-invert">
               {description ? (
                 description.split('\n').map((line, idx) => {
-                  if (line.startsWith('### ')) return <h3 key={idx} className="text-sm font-bold text-white mt-3 mb-1.5">{line.substring(4)}</h3>;
-                  if (line.startsWith('## ')) return <h2 key={idx} className="text-base font-bold text-white mt-4 mb-2">{line.substring(3)}</h2>;
+                  if (line.startsWith('### ')) return <h3 key={idx} className="text-sm font-bold text-adminText mt-3 mb-1.5">{line.substring(4)}</h3>;
+                  if (line.startsWith('## ')) return <h2 key={idx} className="text-base font-bold text-adminText mt-4 mb-2">{line.substring(3)}</h2>;
                   if (line.startsWith('- ')) return <li key={idx} className="ml-4 list-disc">{line.substring(2)}</li>;
-                  if (line.startsWith('> ')) return <blockquote key={idx} className="border-l-2 border-slate-600 pl-3 italic text-slate-400 my-2">{line.substring(2)}</blockquote>;
+                  if (line.startsWith('> ')) return <blockquote key={idx} className="border-l-2 border-slate-600 pl-3 italic text-adminMuted my-2">{line.substring(2)}</blockquote>;
                   return <p key={idx} className="mb-2">{line}</p>;
                 })
               ) : (
-                <p className="text-slate-600 italic">Nothing to preview yet. Start typing in the Write tab.</p>
+                <p className="text-adminMuted italic">Nothing to preview yet. Start typing in the Write tab.</p>
               )}
             </div>
           )}
         </div>
 
         {/* Editor Info Footer */}
-        <div className="h-8 px-4 border-t border-white/5 bg-[#12141a]/50 flex items-center justify-between text-[10px] text-slate-500 shrink-0">
+        <div className="h-8 px-4 border-t border-adminBorder bg-adminElevated/60 flex items-center justify-between text-[10px] text-adminMuted shrink-0">
           <span>Markdown Enabled</span>
           <span className="font-mono">
             {description.split(/\s+/).filter(t => t).length} words | {description.length} chars
@@ -198,7 +198,7 @@ export function IssueComposer({
 
       {/* Tags Input */}
       <div className="space-y-1">
-        <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+        <label className="text-[11px] font-semibold text-adminMuted uppercase tracking-wider flex items-center gap-1">
           <Tag size={12} /> Tags (comma separated)
         </label>
         <input
@@ -206,7 +206,7 @@ export function IssueComposer({
           value={tags}
           onChange={(e) => setTags(e.target.value)}
           placeholder="e.g. billing_api, l2_triage, auth_failure"
-          className="w-full bg-white/[0.02] border border-white/10 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500/80 transition-all h-10"
+          className="w-full bg-adminCard border border-adminBorder rounded-lg px-3 py-2 text-xs text-adminText focus:outline-none focus:border-adminAccentStrong/80 transition-all h-10"
         />
       </div>
 

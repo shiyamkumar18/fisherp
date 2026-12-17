@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ShoppingCart, TrendingUp, Truck, DollarSign, ChevronRight, TrendingDown, Layers, Inbox, Package, Activity, Fish, PieChart, LineChart, LifeBuoy, CreditCard,
@@ -20,16 +20,12 @@ import { InventoryHealthChart } from "../charts/InventoryHealthChart";
 import { DailyPurchaseVsSalesChart } from "../charts/DailyPurchaseVsSalesChart";
 import { PaymentCollectionTrendChart } from "../charts/PaymentCollectionTrendChart";
 import { MarketPriceTrendChart } from "../charts/MarketPriceTrendChart";
-import { fetchDashboardOverview, fetchFishSalesTrend, fetchOutstandingCollections, fetchInventoryHealth, fetchDailyPurchaseVsSales, fetchPaymentCollectionTrend, fetchMarketPriceTrend } from "@/services/dashboardService";
+import { fetchDashboardOverview, fetchDashboardChartsBundle } from "@/services/dashboardService";
 import { safeObjectAccess, safeArrayAccess } from "@/utils/security/safeAccess";
 import { sanitizeNavigationUrl } from "@/utils/security/safeNavigation";
+import { formatINR as baseFormatINR, formatCurrencyPerKg } from "@/utils/currency";
 
-const formatINR = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0);
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 export const DELIVERY_CLS = {
   pending: "bg-amber-100 text-warning dark:bg-amber-950/40 dark:text-warning border border-warning/30/50 dark:border-amber-900/50",
@@ -48,7 +44,7 @@ export function BusinessDashboard() {
   const navigate = useNavigate();
   const [orderSearch, setOrderSearch] = useState("");
   const [orderPage, setOrderPage] = useState(1);
-  const ordersPerPage = 5;
+  const ordersPerPage = 10;
   const [salesDays, setSalesDays] = useState(14);
   const [fishSalesTrend, setFishSalesTrend] = useState([]);
   const [outstandingCollections, setOutstandingCollections] = useState([]);
@@ -58,48 +54,135 @@ export function BusinessDashboard() {
   const [marketPriceTrend, setMarketPriceTrend] = useState([]);
 
   useEffect(() => {
-    let alive = true;
-    fetchDashboardOverview()
-      .then((data) => alive && setOverview(data))
-      .catch((e) => alive && setError(e.message));
-    return () => { alive = false; };
+    const controller = new AbortController();
+    fetchDashboardOverview({ signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setOverview(data);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted && e?.name !== "CanceledError" && e?.code !== "ERR_CANCELED") {
+          setError(e.message);
+        }
+      });
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
-    let alive = true;
-    fetchFishSalesTrend(salesDays).then((d) => alive && setFishSalesTrend(d)).catch(console.error);
-    return () => { alive = false; };
+    const controller = new AbortController();
+    fetchDashboardChartsBundle(salesDays, { signal: controller.signal })
+      .then((charts) => {
+        if (controller.signal.aborted) return;
+        setFishSalesTrend(charts.fish_sales_trend || []);
+        setOutstandingCollections(charts.outstanding_collections || []);
+        setInventoryHealth(charts.inventory_health || []);
+        setPurchaseVsSales(charts.daily_purchase_vs_sales || []);
+        setPaymentCollectionTrend(charts.payment_collection_trend || []);
+        setMarketPriceTrend(charts.market_price_trend || []);
+      })
+      .catch((e) => {
+        if (e?.name !== "CanceledError" && e?.code !== "ERR_CANCELED") {
+          console.error(e);
+        }
+      });
+    return () => controller.abort();
   }, [salesDays]);
 
-  useEffect(() => {
-    let alive = true;
-    fetchOutstandingCollections(10).then((d) => alive && setOutstandingCollections(d)).catch(console.error);
-    return () => { alive = false; };
-  }, []);
+  const safeCollections = useMemo(
+    () => (Array.isArray(outstandingCollections) ? outstandingCollections : []),
+    [outstandingCollections]
+  );
+  const { overdueAmt, overdueCount } = useMemo(() => {
+    const overdueRow = (b) =>
+      (b["31_60_days"] || 0) + (b["61_90_days"] || 0) + (b["90_plus_days"] || 0);
+    const amt = safeCollections.reduce((s, b) => s + overdueRow(b), 0);
+    const cnt = safeCollections.filter((b) => overdueRow(b) > 0).length;
+    return { overdueAmt: amt, overdueCount: cnt };
+  }, [safeCollections]);
+  const expiringStock = useMemo(
+    () => inventoryHealth.find((s) => s.status === "Expiring Soon"),
+    [inventoryHealth]
+  );
+  const lowStockBucket = useMemo(
+    () => inventoryHealth.find((s) => s.status === "Low Stock"),
+    [inventoryHealth]
+  );
+  const criticalStockBucket = useMemo(
+    () => inventoryHealth.find((s) => s.status === "Critical"),
+    [inventoryHealth]
+  );
+  const healthyStockBucket = useMemo(
+    () => inventoryHealth.find((s) => s.status === "Healthy"),
+    [inventoryHealth]
+  );
+  const metrics = overview?.metrics || {};
+  const topFish = overview?.topFish || [];
+  const recentOrders = overview?.recentOrders || [];
+  const riskAlerts = overview?.riskAlerts || [];
 
-  useEffect(() => {
-    let alive = true;
-    fetchInventoryHealth().then((d) => alive && setInventoryHealth(d)).catch(console.error);
-    return () => { alive = false; };
-  }, []);
+  const computedStockAlerts = useMemo(() => {
+    const bucketAlerts = (lowStockBucket?.count || 0) + (expiringStock?.count || 0) + (criticalStockBucket?.count || 0);
+    return Math.max(metrics?.stockAlerts || 0, bucketAlerts);
+  }, [metrics?.stockAlerts, lowStockBucket, expiringStock, criticalStockBucket]);
 
-  useEffect(() => {
-    let alive = true;
-    fetchDailyPurchaseVsSales(14).then((d) => alive && setPurchaseVsSales(d)).catch(console.error);
-    return () => { alive = false; };
-  }, []);
+  const marketPrices = useMemo(() => {
+    const latestRate = marketPriceTrend.length > 0 ? marketPriceTrend[marketPriceTrend.length - 1]?.avg_price : null;
+    const prevRate = marketPriceTrend.length > 1 ? marketPriceTrend[marketPriceTrend.length - 2]?.avg_price : null;
+    const rateDelta = latestRate != null && prevRate != null ? Math.round(latestRate - prevRate) : 0;
 
-  useEffect(() => {
-    let alive = true;
-    fetchPaymentCollectionTrend(30).then((d) => alive && setPaymentCollectionTrend(d)).catch(console.error);
-    return () => { alive = false; };
-  }, []);
+    if (topFish.length > 0) {
+      return topFish.map((item) => {
+        const avgKgRate = item.weightSold > 0 ? Math.round(item.revenue / item.weightSold) : 0;
+        const marginPct = item.revenue > 0 ? ((item.profit / item.revenue) * 100).toFixed(1) : "0.0";
+        return {
+          name: item.name,
+          subtitle: `${item.weightSold.toLocaleString()} KG sold`,
+          price: avgKgRate,
+          trend: Number(marginPct) >= 0 ? "up" : "down",
+          delta: `${marginPct}% margin`,
+        };
+      });
+    }
+    if (latestRate != null) {
+      return [{
+        name: "Market Index Avg",
+        subtitle: "Harbor Composite",
+        price: Math.round(latestRate),
+        trend: rateDelta >= 0 ? "up" : "down",
+        delta: `${rateDelta >= 0 ? "+" : ""}${formatINR(rateDelta)}`,
+      }];
+    }
+    return [];
+  }, [topFish, marketPriceTrend]);
 
-  useEffect(() => {
-    let alive = true;
-    fetchMarketPriceTrend(14).then((d) => alive && setMarketPriceTrend(d)).catch(console.error);
-    return () => { alive = false; };
-  }, []);
+  const aiSuggestions = useMemo(() => {
+    const list = [];
+    if (topFish[0]) {
+      const topMargin = topFish[0].revenue > 0 ? ((topFish[0].profit / topFish[0].revenue) * 100).toFixed(1) : "0.0";
+      list.push({
+        icon: "🔥",
+        msg: `${topFish[0].name} leads volume with ${topFish[0].weightSold.toLocaleString()} KG sold at ${topMargin}% gross margin.`,
+      });
+    }
+    list.push({
+      icon: "⚠️",
+      msg: metrics.outstandingReceivables > 0
+        ? `${formatINR(metrics.outstandingReceivables)} in open buyer receivables (${safeCollections.length} active accounts). Follow up on overdue credit.`
+        : "All buyer invoices are settled — zero pending receivables.",
+    });
+    if ((expiringStock?.count || 0) > 0) {
+      list.push({
+        icon: "📦",
+        msg: `${expiringStock.count} inventory batch${expiringStock.count > 1 ? "es" : ""} (${Math.round(expiringStock.kg || 0)} kg) nearing expiry — prioritize clearance sales.`,
+      });
+    }
+    if (metrics.outstandingPayables > 0) {
+      list.push({
+        icon: "💳",
+        msg: `${formatINR(metrics.outstandingPayables)} pending to suppliers across ${metrics.pendingPurchases} open batches.`,
+      });
+    }
+    return list;
+  }, [topFish, metrics, safeCollections.length, expiringStock]);
 
   if (error) {
     return (
@@ -115,7 +198,6 @@ export function BusinessDashboard() {
 
   if (!overview) return <DashboardSkeleton />;
 
-  const { metrics, topFish, recentOrders, riskAlerts } = overview;
   const maxRevenue = topFish[0]?.revenue || 1;
 
   // Header Greeting
@@ -131,12 +213,6 @@ export function BusinessDashboard() {
   const isTrader = role === "trader";
   const isStore  = role === "store";
 
-  // Action Required Panel
-  const safeCollections = Array.isArray(outstandingCollections) ? outstandingCollections : [];
-  const overdueAmt   = safeCollections.reduce((s, b) => s + ((b["30_plus_days"] || 0) + (b["90_plus_days"] || 0)), 0);
-  const overdueCount = safeCollections.filter(b => (b["30_plus_days"] || 0) > 0 || (b["90_plus_days"] || 0) > 0).length;
-  const expiringStock = inventoryHealth.find(s => s.status === "Expiring Soon");
-
   const actionAlerts = [
     overdueAmt > 0 && {
       id: "overdue", color: "danger", icon: "🔴",
@@ -148,41 +224,28 @@ export function BusinessDashboard() {
     (expiringStock?.count > 0) && {
       id: "expiry", color: "warning", icon: "🟠",
       title: "Stock Expiring Soon",
-      body: `${expiringStock.count} batch${expiringStock.count > 1 ? "es" : ""} expire within 2 days`,
+      body: `${expiringStock.count} batch${expiringStock.count > 1 ? "es" : ""} expire within 3 days`,
       cta: "Check Inventory", route: "/dashboard/inventory",
       show: isAdmin || isStore,
     },
-    metrics.stockAlerts > 0 && {
+    (metrics.outstandingPayables > 0 || (lowStockBucket?.count || 0) > 0) && {
       id: "stock", color: "amber", icon: "🟡",
-      title: "Supplier Payments Due",
-      body: "Review and settle pending supplier payouts",
-      cta: "Pay Supplier", route: "/dashboard/payments",
-      show: isAdmin || isAcct,
+      title: metrics.outstandingPayables > 0 ? "Supplier Payments Due" : "Low Stock Batches",
+      body: metrics.outstandingPayables > 0
+        ? `${formatINR(metrics.outstandingPayables)} payable across pending batches`
+        : `${lowStockBucket.count} batch${lowStockBucket.count > 1 ? "es" : ""} below reorder threshold`,
+      cta: metrics.outstandingPayables > 0 ? "Pay Supplier" : "View Stock",
+      route: metrics.outstandingPayables > 0 ? "/dashboard/payments" : "/dashboard/inventory",
+      show: isAdmin || isAcct || isStore,
     },
     {
       id: "delay", color: "info", icon: "🔵",
       title: "Delivery Tracking",
-      body: `${metrics.activeOrders || 0} active orders in transit`,
+      body: `${metrics.activeOrders || 0} active order${metrics.activeOrders === 1 ? "" : "s"} awaiting delivery`,
       cta: "View Orders", route: "/dashboard/orders",
       show: isAdmin || isTrader || isStore,
     },
   ].filter(Boolean).filter(a => a.show !== false);
-
-  // Market Intelligence (enrich from API later)
-  const marketPrices = [
-    { name: "Vanjaram",  price: 720, trend: "up",   delta: "+₹30" },
-    { name: "Seer Fish", price: 580, trend: "down",  delta: "-₹15" },
-    { name: "Prawns",    price: 420, trend: "up",   delta: "+₹20" },
-    { name: "Pomfret",   price: 650, trend: "up",   delta: "+₹10" },
-    { name: "Sardine",   price: 95,  trend: "down",  delta: "-₹5"  },
-  ];
-
-  const aiSuggestions = [
-    { icon: "🔥", msg: "Vanjaram demand rising in Chennai harbor. Consider increasing selling price by ₹20/kg." },
-    { icon: "⚠️", msg: overdueCount > 0 ? `${overdueCount} buyers have delayed payments. Review credit limits before next order.` : "All buyer payments are up to date — excellent credit discipline." },
-    { icon: "📦", msg: "Pomfret stock is slow-moving. Consider running a 5% discount to clear inventory before expiry." },
-    { icon: "📈", msg: "Purchase cost of Prawns dropped 8% this week — good opportunity to increase stock." },
-  ];
 
   return (
     <div className="flex flex-col gap-6 pb-24 md:pb-6">
@@ -204,33 +267,32 @@ export function BusinessDashboard() {
               </span>
               Market {isMarketOpen ? "Open" : "Closed"}
             </span>
-            <span className="flex items-center gap-1.5 bg-warning/10 border border-warning/30 px-2.5 py-1 rounded-lg shadow-sm text-xs font-bold text-warning">
-              🔥 High Vanjaram Demand Today
+            <span className="flex items-center gap-1.5 bg-primary/10 border border-primary/25 px-2.5 py-1 rounded-lg shadow-sm text-xs font-bold text-primary">
+              Stock Value: {formatINR(metrics.inventoryValue)}
             </span>
             <span className="flex items-center gap-1.5 bg-info/10 border border-info/30 px-2.5 py-1 rounded-lg shadow-sm text-xs font-bold text-info">
-              🌧 Rain expected near harbor
+              {metrics.activeBuyers} Active Buyers • {metrics.activeSuppliers} Suppliers
             </span>
           </div>
         </div>
         <Button
-          onClick={() => { localStorage.setItem("is_simple_ux", "true"); window.location.reload(); }}
-          variant="outline"
-          className="flex items-center gap-2 border-primary/20 text-primary bg-primary/5 hover:bg-primary/10 hover:border-primary/40 font-bold shadow-sm transition-all rounded-xl shrink-0"
+          onClick={() => navigate("/dashboard/sales/new")}
+          className="flex items-center gap-2 bg-primary text-ctaText hover:bg-primaryHover font-bold shadow-sm transition-all rounded-xl shrink-0"
         >
-          Simple Mode / எளிய முறை
+          + New Sale Invoice
         </Button>
       </div>
 
       {/* ── QUICK ACTIONS ── */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <button onClick={() => navigate("/dashboard/purchases")}
-          className="group relative flex flex-col items-center justify-center gap-2 p-4 rounded-2xl bg-gradient-to-br from-primary to-primaryHover text-white shadow-lg shadow-primary/30 hover:shadow-xl hover:-translate-y-1 active:scale-95 transition-all duration-200 cursor-pointer min-h-[104px] overflow-hidden">
+          className="group relative flex flex-col items-center justify-center gap-2 p-4 rounded-2xl bg-gradient-to-br from-primary to-primaryHover text-ctaText shadow-lg shadow-primary/20 hover:shadow-xl hover:-translate-y-1 active:scale-95 transition-all duration-200 cursor-pointer min-h-[104px] overflow-hidden">
           <div className="absolute top-0 right-0 -mt-4 -mr-4 h-16 w-16 rounded-full bg-white opacity-10 blur-xl group-hover:scale-150 transition-transform duration-500" />
           <ShoppingBag size={28} className="drop-shadow-sm transition-transform group-hover:scale-110" />
           <div className="flex flex-col items-center">
             <span className="font-bold text-sm tracking-wide">Buy Fish</span>
-            <span className="text-[10px] font-semibold opacity-80 mt-0.5">{metrics.activeOrders || 12} purchases today</span>
-            <span className="text-[9px] font-bold opacity-70 mt-0.5">{safeCollections.length > 0 ? `${safeCollections.length} supplier payouts pending` : "All payables clear"}</span>
+            <span className="text-[10px] font-semibold opacity-85 mt-0.5">{metrics.todayPurchasesCount} batches today</span>
+            <span className="text-[9px] font-bold opacity-75 mt-0.5">{metrics.outstandingPayables > 0 ? `${formatINR(metrics.outstandingPayables)} payables due` : "All payables clear"}</span>
           </div>
         </button>
 
@@ -240,8 +302,8 @@ export function BusinessDashboard() {
           <TrendingUp size={28} className="text-primary transition-transform group-hover:scale-110" />
           <div className="flex flex-col items-center">
             <span className="font-bold text-sm tracking-wide text-textPrimary">Sell Fish</span>
-            <span className="text-[10px] font-medium text-textSecondary mt-0.5">{metrics.activeOrders || 9} pending orders</span>
-            <span className="text-[9px] font-bold text-warning mt-0.5">🔥 Vanjaram trending ↑</span>
+            <span className="text-[10px] font-medium text-textSecondary mt-0.5">{metrics.activeOrders} pending deliveries</span>
+            <span className="text-[9px] font-bold text-primary mt-0.5">{topFish[0] ? `Top: ${topFish[0].name}` : "Create invoice"}</span>
           </div>
         </button>
 
@@ -324,25 +386,25 @@ export function BusinessDashboard() {
       <div className="flex flex-nowrap overflow-x-auto snap-x md:grid gap-4 md:grid-cols-2 xl:grid-cols-4 pb-2 md:pb-0 scrollbar-hide -mx-4 px-4 md:mx-0 md:px-0">
         {canViewFinancial() && !isStore && (
           <div className="flex-none w-[220px] md:w-auto snap-start">
-            <KpiCard label="Total Revenue" value={formatINR(metrics.totalRevenue)} icon={TrendingUp}
-              trend={metrics.revenueTrend || 12} trendLabel="vs yesterday" accent="blue" subtext="Live today's total" />
+            <KpiCard label="Today's Sales" value={formatINR(metrics.totalRevenue)} icon={TrendingUp}
+              trend={metrics.revenueTrend} accent="blue" subtext={`Profit today: ${formatINR(metrics.todayProfit)}`} />
           </div>
         )}
         {!isAcct && (
           <div className="flex-none w-[220px] md:w-auto snap-start">
             <KpiCard label="Active Orders" value={metrics.activeOrders} icon={ShoppingCart} accent="cyan"
-              subtext={`Pending: ${Math.floor((metrics.activeOrders||0)*0.6)} • Delivered: ${Math.floor((metrics.activeOrders||0)*0.4)}`} />
+              subtext={`Unpaid invoices: ${metrics.salesWaitingPayment} • Open batches: ${metrics.openPurchaseBatches}`} />
           </div>
         )}
         {(isAdmin || isStore) && (
           <div className="flex-none w-[220px] md:w-auto snap-start">
-            <KpiCard label="Stock Alerts" value={metrics.stockAlerts} icon={AlertTriangle} accent="amber"
-              subtext={`Critical: ${Math.max(0,(metrics.stockAlerts||0)-4)} • Low: 4 • Healthy: ${inventoryHealth.find(s=>s.status==="Healthy")?.count || 0}`} />
+            <KpiCard label="Stock Alerts" value={computedStockAlerts} icon={AlertTriangle} accent="amber"
+              subtext={`Expiring: ${expiringStock?.count || 0} • Low: ${lowStockBucket?.count || 0} • Healthy: ${healthyStockBucket?.count || 0}`} />
           </div>
         )}
         <div className="flex-none w-[220px] md:w-auto snap-start">
-          <KpiCard label="On-time Delivery" value={`${metrics.onTimeDeliveryRate}%`} icon={Truck} accent="green"
-            subtext="Late: 2 orders • Delivered today: 18" />
+          <KpiCard label="Delivery Completion" value={metrics.onTimeDeliveryRate != null ? `${metrics.onTimeDeliveryRate.toFixed(0)}%` : "—"} icon={Truck} accent="green"
+            subtext={`Delivered today: ${metrics.deliveredToday} • Pending: ${metrics.activeOrders}`} />
         </div>
       </div>
 
@@ -422,10 +484,12 @@ export function BusinessDashboard() {
               </div>
             </div>
             {(() => {
-              const filtered = recentOrders.filter(o =>
-                String(o.invoice_number || "").toLowerCase().includes(orderSearch.toLowerCase()) ||
-                String(o.buyer_name || "").toLowerCase().includes(orderSearch.toLowerCase())
-              );
+              const filtered = recentOrders
+                .filter(o =>
+                  String(o.invoice_number || "").toLowerCase().includes(orderSearch.toLowerCase()) ||
+                  String(o.buyer_name || "").toLowerCase().includes(orderSearch.toLowerCase())
+                )
+                .slice(0, 10);
               const totalPages = Math.ceil(filtered.length / ordersPerPage) || 1;
               const paginated  = filtered.slice((orderPage - 1) * ordersPerPage, orderPage * ordersPerPage);
 
@@ -435,7 +499,7 @@ export function BusinessDashboard() {
                     <div className="bg-primary/10 text-primary p-4 rounded-full mb-4"><Inbox className="h-8 w-8" /></div>
                     <h4 className="text-sm font-extrabold text-textPrimary mb-1">No Recent Orders</h4>
                     <p className="text-xs text-textSecondary font-semibold mb-4 max-w-[200px]">No pending or recent trading actions to display.</p>
-                    <button onClick={() => navigate("/dashboard/sales")} className="text-xs font-bold bg-primary text-white px-4 py-2 rounded-lg hover:bg-primaryHover transition-colors shadow-sm">Create Sale Entry</button>
+                    <button onClick={() => navigate("/dashboard/sales/new")} className="text-xs font-bold bg-primary text-ctaText px-4 py-2 rounded-lg hover:bg-primaryHover transition-colors shadow-sm">Create Sale Entry</button>
                   </div>
                 );
               }
@@ -608,27 +672,29 @@ export function BusinessDashboard() {
               </span>
             </div>
             <div className="space-y-2">
-              {marketPrices.map((m) => (
+              {marketPrices.length > 0 ? marketPrices.map((m) => (
                 <div key={m.name} className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-bg border border-border hover:border-primary/30 transition-colors">
                   <div className="flex items-center gap-2">
                     <span className="text-lg">🐟</span>
                     <div>
                       <p className="text-sm font-black text-textPrimary">{m.name}</p>
-                      <p className="text-[10px] font-bold text-textSecondary">Chennai Harbor</p>
+                      <p className="text-[10px] font-bold text-textSecondary">{m.subtitle}</p>
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-black text-textPrimary">₹{m.price}/kg</p>
+                    <p className="text-sm font-black text-textPrimary">{formatCurrencyPerKg(m.price, { maximumFractionDigits: 0 })}</p>
                     <p className={`text-[10px] font-black flex items-center justify-end gap-0.5 ${m.trend==="up"?"text-success":"text-danger"}`}>
                       {m.trend==="up" ? <TrendingUp size={10} /> : <TrendingDown size={10} />} {m.delta}
                     </p>
                   </div>
                 </div>
-              ))}
+              )) : (
+                <p className="text-xs text-textSecondary py-4 text-center">Record sales or market prices to view live harbor signals.</p>
+              )}
             </div>
             <div className="mt-3 pt-3 border-t border-border flex justify-between text-[10px] font-bold text-textSecondary">
-              <span>Best Buy City: <span className="text-success">Nagapattinam</span></span>
-              <span>Best Margin: <span className="text-primary">Vanjaram (+18%)</span></span>
+              <span>Net Cash: <span className={metrics.netCashPosition >= 0 ? "text-success" : "text-danger"}>{formatINR(metrics.netCashPosition)}</span></span>
+              <span>Top Margin: <span className="text-primary">{topFish[0] ? `${topFish[0].name}` : "—"}</span></span>
             </div>
           </Card>
 

@@ -1,481 +1,568 @@
-import { useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  Briefcase,
+  Building2,
+  ChevronRight,
+  Edit3,
+  History,
+  Bell,
+  Settings,
+  Shield,
+  User,
+  UserCog,
+} from "lucide-react";
 import Card from "@/components/ui/card";
-import Input from "@/components/ui/input";
 import Button from "@/components/ui/button";
+import Badge from "@/components/ui/Badge";
+import Skeleton from "@/components/ui/skeleton";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { useAuthStore } from "@/store/authStore";
 import { useToast } from "@/components/shared/toast-provider";
-import { fetchProfile, updateProfile } from "@/services/profileService";
-import { apiClient } from "@/services/apiClient";
-import { 
-  User, Phone, Mail, Shield, CheckCircle, 
-  MapPin, Briefcase, Key, History, Globe, 
-  Lock, Settings, Bell, Monitor, Activity, UserCog
-} from "lucide-react";
-import { usePermission } from "@/hooks/usePermission";
+import {
+  fetchMyAuditTimeline,
+  fetchProfile,
+  fetchSessions,
+  revokeSession,
+  updateProfile,
+} from "@/services/profileService";
+import ChangePasswordModal from "../components/ChangePasswordModal";
+import TwoFactorModal from "../components/TwoFactorModal";
+import ProfileOverviewTab from "../components/ProfileOverviewTab";
+import PersonalInfoTab from "../components/PersonalInfoTab";
+import SecuritySessionsTab from "../components/SecuritySessionsTab";
+import NotificationsTab from "../components/NotificationsTab";
+import WorkPreferencesTab from "../components/WorkPreferencesTab";
+import ActivityHistoryTab from "../components/ActivityHistoryTab";
+import PermissionsTab from "../components/PermissionsTab";
+
+const NAV_ITEMS = [
+  { id: "overview", label: "Overview", icon: User },
+  { id: "personal", label: "Personal Info", icon: Briefcase },
+  { id: "security", label: "Security & Sessions", icon: Shield },
+  { id: "notifications", label: "Notifications", icon: Bell },
+  { id: "preferences", label: "Work Preferences", icon: Settings },
+  { id: "history", label: "Activity History", icon: History },
+  { id: "permissions", label: "My Permissions", icon: UserCog },
+];
+
+const DEFAULT_FORM = {
+  first_name: "",
+  last_name: "",
+  email: "",
+  phone: "",
+  department: "",
+  employee_id: "",
+  timezone: "UTC",
+  language: "en",
+  theme: "dark",
+  address: "",
+  emergency_contact: "",
+  work_preferences: {
+    default_view: "dashboard",
+    start_page: "/dashboard",
+    date_format: "DD/MM/YYYY",
+    currency_format: "INR",
+    rows_per_page: 20,
+    table_density: "comfortable",
+  },
+  notification_settings: {
+    email_alerts: true,
+    sms_alerts: false,
+    security_alerts: true,
+    purchase_updates: true,
+    sales_updates: true,
+    inventory_alerts: true,
+    price_alerts: false,
+    payment_updates: true,
+    system_announcements: true,
+  },
+};
+
+function buildFormFromProfile(data = {}) {
+  return {
+    first_name: data.first_name || "",
+    last_name: data.last_name || "",
+    email: data.email || "",
+    phone: data.phone || data.phone_number || "",
+    department: data.department || "",
+    employee_id: data.employee_id || "",
+    timezone: data.timezone || "UTC",
+    language: data.language || "en",
+    theme: data.theme || "dark",
+    address: data.address || "",
+    emergency_contact: data.emergency_contact || "",
+    work_preferences: {
+      ...DEFAULT_FORM.work_preferences,
+      ...(data.work_preferences || {}),
+    },
+    notification_settings: {
+      ...DEFAULT_FORM.notification_settings,
+      ...(data.notification_settings || {}),
+    },
+  };
+}
 
 export default function ProfilePage() {
-  const { session, login } = useAuthStore();
+  const { session, login, updateUser } = useAuthStore();
   const { push } = useToast();
-  const { roleLevel } = usePermission();
+
+  const [twoFactorModalOpen, setTwoFactorModalOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState("overview");
-  
-  // Data State
+  const [pendingTab, setPendingTab] = useState(null);
+
   const [profile, setProfile] = useState({});
   const [sessions, setSessions] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
 
-  // Form State
-  const [form, setForm] = useState({
-    first_name: "", last_name: "", email: "", phone: "",
-    department: "", employee_id: "", timezone: "UTC", language: "en", theme: "system", address: "", emergency_contact: "",
-    work_preferences: { default_view: "dashboard", start_page: "/dashboard" },
-    notification_settings: { email_alerts: true, sms_alerts: false }
-  });
+  const [form, setForm] = useState(DEFAULT_FORM);
+  const [savedSnapshot, setSavedSnapshot] = useState(() => JSON.stringify(DEFAULT_FORM));
+  const [validationErrors, setValidationErrors] = useState({});
 
   useEffect(() => {
+    let cancelled = false;
+
     async function loadData() {
       try {
         const data = await fetchProfile();
-        setProfile(data);
-        setForm({
-          first_name: data.first_name || "",
-          last_name: data.last_name || "",
-          email: data.email || "",
-          phone: data.phone || data.phone_number || "",
-          department: data.department || "",
-          employee_id: data.employee_id || "",
-          timezone: data.timezone || "UTC",
-          language: data.language || "en",
-          theme: data.theme || "system",
-          address: data.address || "",
-          emergency_contact: data.emergency_contact || "",
-          work_preferences: data.work_preferences || { default_view: "dashboard" },
-          notification_settings: data.notification_settings || { email_alerts: true },
-        });
+        if (cancelled) return;
+        setProfile(data || {});
+        const initialForm = buildFormFromProfile(data);
+        setForm(initialForm);
+        setSavedSnapshot(JSON.stringify(initialForm));
 
-        // Load sessions
-        try {
-            const sessRes = await apiClient.get('/auth/sessions/');
-            if(sessRes.data) setSessions(sessRes.data);
-        } catch(e) {}
-        
-        // Load audit logs (limit 5 for profile)
-        try {
-            const auditRes = await apiClient.get('/audit/timeline/?page_size=5');
-            if(auditRes.data && auditRes.data.results) setAuditLogs(auditRes.data.results);
-        } catch(e) {}
-        
+        const [sessRes, auditRes] = await Promise.allSettled([
+          fetchSessions(),
+          fetchMyAuditTimeline({ page: 1 }),
+        ]);
+
+        if (!cancelled && sessRes.status === "fulfilled" && Array.isArray(sessRes.value)) {
+          setSessions(sessRes.value);
+        }
+
+        if (!cancelled && auditRes.status === "fulfilled") {
+          const val = auditRes.value;
+          if (Array.isArray(val?.results)) {
+            setAuditLogs(val.results);
+          } else if (Array.isArray(val)) {
+            setAuditLogs(val);
+          }
+        }
       } catch (e) {
-        push({ message: "Failed to load profile", type: "error" });
+        if (!cancelled) {
+          push({
+            message: e?.response?.data?.error || e?.message || "Failed to load profile",
+            variant: "error",
+          });
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
+
     loadData();
+    return () => {
+      cancelled = true;
+    };
   }, [push]);
 
-  const handleSave = async (section = null) => {
+  const isDirty = useMemo(() => JSON.stringify(form) !== savedSnapshot, [form, savedSnapshot]);
+
+  const handleFieldChange = (field, value) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+    if (validationErrors[field]) {
+      setValidationErrors((prev) => ({ ...prev, [field]: undefined }));
+    }
+  };
+
+  const handleWorkPrefChange = (key, value) => {
+    setForm((prev) => ({
+      ...prev,
+      work_preferences: { ...prev.work_preferences, [key]: value },
+    }));
+  };
+
+  const handleNotificationToggle = (key, checked) => {
+    setForm((prev) => ({
+      ...prev,
+      notification_settings: { ...prev.notification_settings, [key]: checked },
+    }));
+  };
+
+  const validateProfileForm = () => {
+    const errs = {};
+    const emailTrimmed = String(form.email || "").trim();
+    if (emailTrimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed)) {
+      errs.email = "Enter a valid email address.";
+    }
+    const phoneTrimmed = String(form.phone || "").trim();
+    if (phoneTrimmed && !/^\d{10}$/.test(phoneTrimmed)) {
+      errs.phone = "Phone number must be exactly 10 digits.";
+    }
+    setValidationErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  const handleSave = async () => {
     if (!session) return;
+    if (!validateProfileForm()) {
+      push({ message: "Please fix the highlighted fields before saving.", variant: "error" });
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = { ...form };
       const updated = await updateProfile(payload);
-      setProfile(updated.user || updated);
-      login({ ...session, user: { ...session.user, ...(updated.user || updated) } });
-      push({ message: "Profile updated successfully.", type: "success" });
+      const updatedUser = updated.user || updated;
+      setProfile((prev) => ({ ...(prev || {}), ...updatedUser }));
+      const syncedForm = buildFormFromProfile({ ...profile, ...updatedUser, ...payload });
+      setForm(syncedForm);
+      setSavedSnapshot(JSON.stringify(syncedForm));
+      if (updateUser) {
+        updateUser(updatedUser);
+      } else {
+        login({ ...session, user: { ...session.user, ...updatedUser } });
+      }
+      push({ message: "Profile updated successfully.", variant: "success" });
     } catch (e) {
-      push({ message: "Error updating profile.", type: "error" });
+      push({
+        message: e?.response?.data?.error || e?.message || "Error updating profile.",
+        variant: "error",
+      });
     } finally {
       setSaving(false);
     }
   };
 
-  const handleLogoutDevice = async (sessionId) => {
+  const handleResetForm = () => {
     try {
-        await apiClient.delete('/auth/sessions/', { data: { session_id: sessionId } });
-        setSessions(sessions.filter(s => s.id !== sessionId));
-        push({ message: "Device logged out successfully.", type: "success" });
-    } catch(e) {
-        push({ message: "Failed to logout device.", type: "error" });
+      setForm(JSON.parse(savedSnapshot));
+      setValidationErrors({});
+    } catch {
+      setForm(buildFormFromProfile(profile));
     }
   };
 
-  if (loading) return <div className="p-8 flex justify-center items-center h-full"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div></div>;
+  const handleSelectTab = (nextTabId) => {
+    if (nextTabId === activeTab) return;
+    const isEditableTab =
+      activeTab === "personal" || activeTab === "notifications" || activeTab === "preferences";
+    if (isEditableTab && isDirty) {
+      setPendingTab(nextTabId);
+      return;
+    }
+    setActiveTab(nextTabId);
+  };
+
+  const handleConfirmAbandonChanges = () => {
+    handleResetForm();
+    const target = pendingTab;
+    setPendingTab(null);
+    if (target) setActiveTab(target);
+  };
+
+  const handleLogoutDevice = async (sessionId) => {
+    try {
+      await revokeSession(sessionId);
+      setSessions((prev) =>
+        sessionId === "all"
+          ? prev.filter((s) => s.is_current)
+          : prev.filter((s) => s.id !== sessionId)
+      );
+      push({
+        message:
+          sessionId === "all"
+            ? "All other devices logged out successfully."
+            : "Device logged out successfully.",
+        variant: "success",
+      });
+    } catch (e) {
+      push({
+        message: e?.response?.data?.error || e?.message || "Failed to logout device.",
+        variant: "error",
+      });
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-6 pb-20" aria-busy="true" aria-label="Loading profile">
+        <div className="space-y-2">
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="h-8 w-52" />
+          <Skeleton className="h-4 w-80" />
+        </div>
+        <Skeleton className="h-32 w-full rounded-2xl" />
+        <div className="flex flex-col lg:flex-row gap-6">
+          <Skeleton className="h-72 w-full lg:w-64 rounded-2xl" />
+          <div className="flex-1 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              {[...Array(4)].map((_, idx) => (
+                <Skeleton key={idx} className="h-24 rounded-2xl" />
+              ))}
+            </div>
+            <Skeleton className="h-64 w-full rounded-2xl" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const fullName =
+    [profile.first_name, profile.last_name].filter(Boolean).join(" ").trim() ||
+    profile.username ||
+    "Account User";
+  const initials =
+    [profile.first_name?.[0], profile.last_name?.[0]].filter(Boolean).join("").toUpperCase() ||
+    profile.username?.[0]?.toUpperCase() ||
+    "U";
+
+  const statusLabel = profile.is_suspended
+    ? "Suspended"
+    : profile.is_active === false
+    ? "Inactive"
+    : "Active";
+  const statusVariant = profile.is_suspended
+    ? "danger"
+    : profile.is_active === false
+    ? "pending"
+    : "success";
 
   return (
-    <div className="space-y-6 pb-20">
-      <div>
-        <h2 className="text-2xl font-extrabold tracking-tight">My Profile</h2>
-        <p className="text-sm text-textSecondary">Manage your ERP profile, preferences, and security settings.</p>
-      </div>
-
-      <div className="flex flex-col md:flex-row gap-6">
-        {/* Navigation Sidebar */}
-        <div className="w-full md:w-64 space-y-1 flex-shrink-0">
-          {[
-            { id: "overview", label: "Overview", icon: User },
-            { id: "personal", label: "Personal Info", icon: Briefcase },
-            { id: "security", label: "Security & Sessions", icon: Shield },
-            { id: "notifications", label: "Notifications", icon: Bell },
-            { id: "preferences", label: "Work Preferences", icon: Settings },
-            { id: "history", label: "Activity History", icon: History },
-            { id: "permissions", label: "My Permissions", icon: UserCog },
-          ].map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-bold transition-colors ${
-                activeTab === tab.id 
-                  ? "bg-primary text-white" 
-                  : "text-textSecondary hover:bg-border/30 hover:text-textPrimary"
-              }`}
-            >
-              <tab.icon size={16} /> {tab.label}
-            </button>
-          ))}
+    <div className="space-y-6 pb-20 max-w-7xl mx-auto">
+      {/* Page Header & Breadcrumb */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-textSecondary">
+            <Link to="/dashboard" className="hover:text-textPrimary transition-colors">
+              Dashboard
+            </Link>
+            <ChevronRight size={13} aria-hidden="true" />
+            <span className="font-semibold text-textPrimary">My Profile</span>
+          </nav>
+          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-textPrimary">
+            My Profile
+          </h2>
+          <p className="text-sm text-textSecondary">
+            Manage your personal information, security and workspace preferences.
+          </p>
         </div>
 
-        {/* Content Area */}
-        <div className="flex-1 space-y-6">
-          
-          {/* TAB: OVERVIEW */}
-          {activeTab === "overview" && (
-            <div className="space-y-6">
-              <Card className="flex flex-col md:flex-row items-center gap-6 p-6">
-                <div className="w-24 h-24 rounded-full bg-primary/10 flex items-center justify-center text-primary text-3xl font-bold uppercase overflow-hidden border-2 border-primary/20">
-                  {profile.photo_url ? (
-                    <img src={profile.photo_url} alt="Profile" className="w-full h-full object-cover" />
-                  ) : (
-                    profile.first_name ? profile.first_name[0] : profile.username?.[0]
-                  )}
-                </div>
-                <div className="flex-1 text-center md:text-left space-y-2">
-                  <h3 className="text-2xl font-extrabold">{profile.first_name} {profile.last_name}</h3>
-                  <p className="text-sm text-textSecondary font-medium">{profile.email}</p>
-                  <div className="flex flex-wrap justify-center md:justify-start gap-2 mt-2">
-                    <span className="px-3 py-1 bg-primary/10 text-primary font-bold text-xs rounded-full uppercase tracking-wider">
-                      {profile.role_display || profile.role}
-                    </span>
-                    {profile.department && (
-                      <span className="px-3 py-1 bg-secondary text-white font-bold text-xs rounded-full uppercase tracking-wider">
-                        {profile.department}
-                      </span>
-                    )}
-                    {profile.is_suspended && (
-                      <span className="px-3 py-1 bg-danger/10 text-danger font-bold text-xs rounded-full uppercase tracking-wider">
-                        Suspended
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </Card>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <Card className="p-4 space-y-1">
-                  <p className="text-xs font-bold text-textSecondary uppercase">Tenant</p>
-                  <p className="font-bold truncate">{profile.company_name || 'N/A'}</p>
-                </Card>
-                <Card className="p-4 space-y-1">
-                  <p className="text-xs font-bold text-textSecondary uppercase">2FA Status</p>
-                  <p className={`font-bold ${profile.two_factor_enabled ? 'text-success' : 'text-warning'}`}>
-                    {profile.two_factor_enabled ? 'Enabled' : 'Disabled'}
-                  </p>
-                </Card>
-                <Card className="p-4 space-y-1">
-                  <p className="text-xs font-bold text-textSecondary uppercase">Last Active</p>
-                  <p className="font-bold">{sessions.length > 0 ? new Date(sessions[0].last_activity).toLocaleDateString() : 'N/A'}</p>
-                </Card>
-              </div>
-            </div>
+        <div className="flex items-center gap-2.5">
+          {activeTab !== "personal" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => handleSelectTab("personal")}
+            >
+              <Edit3 size={14} />
+              Edit Profile
+            </Button>
           )}
+        </div>
+      </div>
 
-          {/* TAB: PERSONAL INFO */}
-          {activeTab === "personal" && (
-            <Card className="space-y-6">
-              <div className="border-b border-border pb-4">
-                <h3 className="text-lg font-bold flex items-center gap-2"><Briefcase size={18} className="text-primary" /> Personal & Work Details</h3>
-              </div>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">First Name</label>
-                  <Input value={form.first_name} onChange={(e) => setForm(p => ({ ...p, first_name: e.target.value }))} />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Last Name</label>
-                  <Input value={form.last_name} onChange={(e) => setForm(p => ({ ...p, last_name: e.target.value }))} />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Phone</label>
-                  <Input value={form.phone} onChange={(e) => setForm(p => ({ ...p, phone: e.target.value }))} />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Employee ID</label>
-                  <Input value={form.employee_id} onChange={(e) => setForm(p => ({ ...p, employee_id: e.target.value }))} />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Department</label>
-                  <Input value={form.department} onChange={(e) => setForm(p => ({ ...p, department: e.target.value }))} />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Emergency Contact</label>
-                  <Input value={form.emergency_contact} onChange={(e) => setForm(p => ({ ...p, emergency_contact: e.target.value }))} />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Address</label>
-                  <Input value={form.address} onChange={(e) => setForm(p => ({ ...p, address: e.target.value }))} />
-                </div>
-              </div>
-              
-              <div className="flex justify-end border-t border-border pt-4">
-                <Button onClick={() => handleSave()} loading={saving}>Save Changes</Button>
-              </div>
-            </Card>
-          )}
-
-          {/* TAB: SECURITY & SESSIONS */}
-          {activeTab === "security" && (
-            <div className="space-y-6">
-              <Card className="space-y-4">
-                <div className="border-b border-border pb-4">
-                  <h3 className="text-lg font-bold flex items-center gap-2"><Lock size={18} className="text-primary" /> Password & 2FA</h3>
-                </div>
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center p-4 border border-border rounded-xl bg-surface gap-4">
-                  <div>
-                    <h4 className="font-bold text-sm">Two-Factor Authentication</h4>
-                    <p className="text-xs text-textSecondary mt-1">Protect your account with an extra layer of security.</p>
-                  </div>
-                  {profile.two_factor_enabled ? (
-                    <span className="flex items-center gap-1.5 text-xs font-bold text-success bg-success/10 px-3 py-1.5 rounded-full">
-                      <CheckCircle size={14} /> Enabled
-                    </span>
-                  ) : (
-                    <Button variant="outline" size="sm">Enable 2FA</Button>
-                  )}
-                </div>
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center p-4 border border-border rounded-xl bg-surface gap-4">
-                  <div>
-                    <h4 className="font-bold text-sm">Change Password</h4>
-                    <p className="text-xs text-textSecondary mt-1">Update your password regularly to keep your account secure.</p>
-                  </div>
-                  <Button variant="outline" size="sm">Update Password</Button>
-                </div>
-              </Card>
-
-              <Card className="space-y-4">
-                <div className="border-b border-border pb-4 flex justify-between items-center">
-                  <h3 className="text-lg font-bold flex items-center gap-2"><Monitor size={18} className="text-primary" /> Active Sessions</h3>
-                  {sessions.length > 1 && (
-                    <Button variant="danger" size="sm" onClick={() => handleLogoutDevice('all')}>Logout All Other Devices</Button>
-                  )}
-                </div>
-                
-                <div className="space-y-3">
-                  {sessions.length === 0 ? (
-                    <p className="text-sm text-textSecondary">No session data available.</p>
-                  ) : (
-                    sessions.map(s => (
-                      <div key={s.id} className="flex justify-between items-center p-4 border border-border rounded-xl bg-surface">
-                        <div className="flex flex-col gap-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-sm">{s.device_type || 'Unknown Device'}</span>
-                            {s.is_current && <span className="text-[10px] uppercase font-bold bg-success/20 text-success px-2 py-0.5 rounded-full">Current</span>}
-                          </div>
-                          <span className="text-xs text-textSecondary">{s.ip_address} • Last active: {new Date(s.last_activity).toLocaleString()}</span>
-                        </div>
-                        {!s.is_current && (
-                          <Button variant="outline" size="sm" onClick={() => handleLogoutDevice(s.id)}>Logout</Button>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </Card>
-            </div>
-          )}
-
-          {/* TAB: NOTIFICATIONS */}
-          {activeTab === "notifications" && (
-            <Card className="space-y-6">
-              <div className="border-b border-border pb-4">
-                <h3 className="text-lg font-bold flex items-center gap-2"><Bell size={18} className="text-primary" /> Notification Settings</h3>
-              </div>
-              
-              <div className="space-y-4">
-                {[
-                  { id: 'email_alerts', title: "Email Alerts", desc: "Receive daily summaries and critical alerts via email." },
-                  { id: 'sms_alerts', title: "SMS Alerts", desc: "Receive instant SMS for high-value orders and payment failures." },
-                  { id: 'inventory_alerts', title: "Low Stock Warnings", desc: "Notify when fish stock falls below minimum threshold." },
-                  { id: 'price_alerts', title: "Market Price Changes", desc: "Get notified when average market prices fluctuate significantly." }
-                ].map(item => (
-                  <div key={item.id} className="flex items-center justify-between p-4 border border-border rounded-xl bg-surface hover:border-primary/50 transition-colors">
-                    <div>
-                      <h4 className="font-bold text-sm">{item.title}</h4>
-                      <p className="text-xs text-textSecondary mt-1">{item.desc}</p>
-                    </div>
-                    <input 
-                      type="checkbox" 
-                      className="h-5 w-5 accent-primary cursor-pointer"
-                      checked={form.notification_settings?.[item.id] || false}
-                      onChange={(e) => setForm({
-                        ...form, 
-                        notification_settings: { ...form.notification_settings, [item.id]: e.target.checked }
-                      })}
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex justify-end border-t border-border pt-4">
-                <Button onClick={() => handleSave()} loading={saving}>Save Preferences</Button>
-              </div>
-            </Card>
-          )}
-
-          {/* TAB: WORK PREFERENCES */}
-          {activeTab === "preferences" && (
-            <Card className="space-y-6">
-              <div className="border-b border-border pb-4">
-                <h3 className="text-lg font-bold flex items-center gap-2"><Globe size={18} className="text-primary" /> Regional & Work Preferences</h3>
-              </div>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Language</label>
-                  <select 
-                    className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-sm"
-                    value={form.language}
-                    onChange={(e) => setForm(p => ({ ...p, language: e.target.value }))}
-                  >
-                    <option value="en">English</option>
-                    <option value="ta">Tamil (தமிழ்)</option>
-                    <option value="hi">Hindi (हिंदी)</option>
-                    <option value="ml">Malayalam (മലയാളം)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Timezone</label>
-                  <select 
-                    className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-sm"
-                    value={form.timezone}
-                    onChange={(e) => setForm(p => ({ ...p, timezone: e.target.value }))}
-                  >
-                    <option value="UTC">UTC (Default)</option>
-                    <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
-                    <option value="Asia/Dubai">Asia/Dubai (GST)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Theme</label>
-                  <select 
-                    className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-sm"
-                    value={form.theme}
-                    onChange={(e) => setForm(p => ({ ...p, theme: e.target.value }))}
-                  >
-                    <option value="system">System Default</option>
-                    <option value="light">Light Mode</option>
-                    <option value="dark">Dark Mode</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-textSecondary">Default Startup Page</label>
-                  <select 
-                    className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-sm"
-                    value={form.work_preferences?.start_page || "/dashboard"}
-                    onChange={(e) => setForm(p => ({ ...p, work_preferences: { ...p.work_preferences, start_page: e.target.value } }))}
-                  >
-                    <option value="/dashboard">Dashboard</option>
-                    <option value="/sales">Sales / POS</option>
-                    <option value="/purchases">Purchases</option>
-                    <option value="/inventory">Inventory</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex justify-end border-t border-border pt-4">
-                <Button onClick={() => handleSave()} loading={saving}>Save Preferences</Button>
-              </div>
-            </Card>
-          )}
-
-          {/* TAB: PERMISSIONS */}
-          {activeTab === "permissions" && (
-            <Card className="space-y-6">
-              <div className="border-b border-border pb-4">
-                <h3 className="text-lg font-bold flex items-center gap-2"><UserCog size={18} className="text-primary" /> My Capabilities</h3>
-                <p className="text-xs text-textSecondary mt-1">This is a read-only view of what you can do based on your role ({profile.role_display}).</p>
-              </div>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {[
-                  { title: "Financials", allowed: profile.can_view_financials || roleLevel >= 3 },
-                  { title: "Staff Management", allowed: profile.can_manage_users || roleLevel >= 4 },
-                  { title: "Delete Records", allowed: profile.can_delete_records || roleLevel >= 4 },
-                  { title: "Sales Operations", allowed: roleLevel >= 2 },
-                  { title: "Inventory & Purchases", allowed: roleLevel >= 1 },
-                ].map((perm, idx) => (
-                  <div key={idx} className="flex items-center gap-3 p-3 border border-border rounded-lg bg-surface">
-                    {perm.allowed ? (
-                      <CheckCircle size={18} className="text-success" />
-                    ) : (
-                      <Lock size={18} className="text-textSecondary/50" />
-                    )}
-                    <span className={`text-sm font-bold ${perm.allowed ? 'text-textPrimary' : 'text-textSecondary/70'}`}>
-                      {perm.title}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              
-              {profile.granular_permissions && Object.keys(profile.granular_permissions).length > 0 && (
-                <div className="mt-4 p-4 border border-warning/30 bg-warning/5 rounded-lg">
-                  <h4 className="text-sm font-bold text-warning flex items-center gap-2 mb-2">
-                    <Shield size={14} /> Custom Overrides Active
-                  </h4>
-                  <ul className="text-xs text-textSecondary list-disc pl-5 space-y-1">
-                    {Object.entries(profile.granular_permissions).map(([key, val]) => (
-                      <li key={key}><strong>{key}</strong>: {val ? 'Allowed' : 'Denied'}</li>
-                    ))}
-                  </ul>
-                </div>
+      {/* Identity Header Card */}
+      <Card className="p-5 sm:p-6" hoverEffect={false}>
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="flex flex-col sm:flex-row items-center sm:items-center gap-4 text-center sm:text-left min-w-0">
+            <div className="h-20 w-20 shrink-0 rounded-2xl bg-goldSoft border border-gold/30 flex items-center justify-center text-gold text-2xl font-extrabold uppercase overflow-hidden shadow-sm">
+              {profile.photo_url ? (
+                <img
+                  src={profile.photo_url}
+                  alt={fullName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                initials
               )}
-            </Card>
-          )}
+            </div>
 
-          {/* TAB: ACTIVITY HISTORY */}
-          {activeTab === "history" && (
-            <Card className="space-y-6">
-              <div className="border-b border-border pb-4">
-                <h3 className="text-lg font-bold flex items-center gap-2"><Activity size={18} className="text-primary" /> Recent Activity</h3>
-              </div>
-              
-              <div className="space-y-4">
-                {auditLogs.length === 0 ? (
-                  <p className="text-sm text-textSecondary text-center py-4">No recent activity found.</p>
-                ) : (
-                  auditLogs.map((log, idx) => (
-                    <div key={idx} className="flex items-start gap-4 p-4 border border-border rounded-xl bg-surface">
-                      <div className="mt-1">
-                        <Activity size={16} className="text-primary" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold capitalize">{log.action} {log.model_name}</p>
-                        <p className="text-xs text-textSecondary mt-1">{log.object_repr}</p>
-                        <p className="text-[10px] text-textSecondary mt-2 uppercase tracking-wider font-bold">
-                          {new Date(log.timestamp).toLocaleString()} • IP: {log.ip_address}
-                        </p>
-                      </div>
-                    </div>
-                  ))
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                <h3 className="text-xl font-extrabold text-textPrimary truncate">{fullName}</h3>
+                {profile.username && (
+                  <span className="text-xs font-mono text-textSecondary">@{profile.username}</span>
                 )}
               </div>
-            </Card>
+
+              <p className="text-sm text-textSecondary truncate">
+                {profile.email || "No email address on file"}
+              </p>
+
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
+                <Badge status="primary">{profile.role_display || profile.role || "Member"}</Badge>
+                <Badge status={statusVariant}>{statusLabel}</Badge>
+                {profile.company_name && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border border-border bg-bgSecondary text-xs font-semibold text-textPrimary">
+                    <Building2 size={12} className="text-gold" />
+                    {profile.company_name}
+                  </span>
+                )}
+                {profile.department && (
+                  <span className="px-2.5 py-0.5 rounded-md border border-border bg-surface text-xs font-medium text-textSecondary">
+                    {profile.department}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {/* Main Split Workspace: Navigation + Active Panel */}
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+        {/* Mobile Horizontal Tabs */}
+        <nav
+          aria-label="Profile sections"
+          className="w-full lg:hidden flex items-center gap-1.5 overflow-x-auto pb-2"
+        >
+          {NAV_ITEMS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleSelectTab(tab.id)}
+                className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                  active
+                    ? "bg-goldSoft text-gold border-gold/40 shadow-sm"
+                    : "bg-surface text-textSecondary border-border hover:text-textPrimary hover:bg-hover"
+                }`}
+              >
+                <tab.icon size={14} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Desktop Sticky Navigation Rail */}
+        <aside className="hidden lg:block w-64 shrink-0 lg:sticky lg:top-24">
+          <nav
+            aria-label="Profile navigation"
+            className="rounded-2xl border border-border bg-card p-2 space-y-1 shadow-sm"
+          >
+            {NAV_ITEMS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer border-l-2 ${
+                    active
+                      ? "bg-goldSoft text-gold border-gold font-bold"
+                      : "border-transparent text-textSecondary hover:bg-hover hover:text-textPrimary"
+                  }`}
+                >
+                  <tab.icon size={16} className={active ? "text-gold" : "text-textSecondary"} />
+                  <span className="truncate">{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Active Tab Content */}
+        <div className="w-full flex-1 min-w-0">
+          {activeTab === "overview" && (
+            <ProfileOverviewTab
+              profile={profile}
+              sessions={sessions}
+              auditLogs={auditLogs}
+              onSelectTab={handleSelectTab}
+            />
           )}
 
+          {activeTab === "personal" && (
+            <PersonalInfoTab
+              profile={profile}
+              form={form}
+              onChangeField={handleFieldChange}
+              isDirty={isDirty}
+              saving={saving}
+              validationErrors={validationErrors}
+              onSave={handleSave}
+              onReset={handleResetForm}
+            />
+          )}
+
+          {activeTab === "security" && (
+            <SecuritySessionsTab
+              profile={profile}
+              sessions={sessions}
+              auditLogs={auditLogs}
+              onOpenPasswordModal={() => setPasswordModalOpen(true)}
+              onOpenTwoFactorModal={() => setTwoFactorModalOpen(true)}
+              onLogoutDevice={handleLogoutDevice}
+            />
+          )}
+
+          {activeTab === "notifications" && (
+            <NotificationsTab
+              settings={form.notification_settings}
+              onToggleSetting={handleNotificationToggle}
+              isDirty={isDirty}
+              saving={saving}
+              onSave={handleSave}
+              onReset={handleResetForm}
+            />
+          )}
+
+          {activeTab === "preferences" && (
+            <WorkPreferencesTab
+              form={form}
+              onChangeTopField={handleFieldChange}
+              onChangeWorkPref={handleWorkPrefChange}
+              isDirty={isDirty}
+              saving={saving}
+              onSave={handleSave}
+              onReset={handleResetForm}
+            />
+          )}
+
+          {activeTab === "history" && <ActivityHistoryTab initialLogs={auditLogs} />}
+
+          {activeTab === "permissions" && <PermissionsTab profile={profile} />}
         </div>
       </div>
+
+      {/* Security Dialogs */}
+      <ChangePasswordModal
+        open={passwordModalOpen}
+        onOpenChange={setPasswordModalOpen}
+        onSuccess={(msg) => push({ message: msg, variant: "success" })}
+      />
+
+      <TwoFactorModal
+        open={twoFactorModalOpen}
+        onOpenChange={setTwoFactorModalOpen}
+        enabled={Boolean(profile.two_factor_enabled)}
+        onStatusChange={(enabled) => {
+          setProfile((prev) => ({ ...(prev || {}), two_factor_enabled: enabled }));
+          if (updateUser) {
+            updateUser({ two_factor_enabled: enabled });
+          }
+        }}
+        onToast={(msg) => push({ message: msg, variant: "success" })}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingTab)}
+        title="Discard Unsaved Changes?"
+        description="You have unsaved edits in this section. Leaving now will discard those changes."
+        confirmLabel="Discard & Switch"
+        cancelLabel="Keep Editing"
+        onConfirm={handleConfirmAbandonChanges}
+        onCancel={() => setPendingTab(null)}
+        danger
+      />
     </div>
   );
 }

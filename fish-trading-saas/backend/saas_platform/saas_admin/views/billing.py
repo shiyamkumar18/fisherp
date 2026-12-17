@@ -27,7 +27,11 @@ from datetime import timedelta
 import secrets
 import string
 
-from saas_platform.accounts.permissions import IsPlatformOperator, CanUseImpersonation, IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import (
+    CanAccessOnboardingOrCS,
+    CanViewBillingOrFinance,
+    CanViewOrOperateDevOps,
+)
 from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier
@@ -50,7 +54,7 @@ class TenantActivityHeatmapView(APIView):
     
     Returns activity counts grouped by hour of day and day of week.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanAccessOnboardingOrCS]
     
     def get(self, request):
         # Get last 30 days of data
@@ -96,7 +100,7 @@ class BillingHistoryView(APIView):
     """
     View complete billing history across all tenants.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewBillingOrFinance]
     
     def get(self, request):
         page = int(request.query_params.get('page', 1))
@@ -135,10 +139,9 @@ class BillingHistoryView(APIView):
                 'status': sub.status,
             })
         
-        # Calculate total revenue
-        total_revenue = sum(
-            float(s.total_paid_till_date or 0) 
-            for s in Subscription.objects.all()
+        # Calculate total revenue via SQL aggregation (avoids full-table Python scan)
+        total_revenue = float(
+            Subscription.objects.aggregate(total=Sum('total_paid_till_date'))['total'] or Decimal('0.00')
         )
         
         return Response({
@@ -157,7 +160,7 @@ class ErrorTrackingView(APIView):
     """
     Error tracking dashboard - view recent errors and exceptions.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewOrOperateDevOps]
     
     def get(self, request):
         # Get recent permission denied and error events
@@ -202,7 +205,7 @@ class BackupStatusView(APIView):
     
     In production, this would connect to actual backup systems.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewOrOperateDevOps]
     
     def get(self, request):
         # Simulated backup status (in production, connect to actual backup system)

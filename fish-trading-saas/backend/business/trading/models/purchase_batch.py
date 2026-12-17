@@ -13,18 +13,28 @@ from services.base import CompanyManager
 
 
 from django.utils.timezone import now
-from django.db import transaction
+from django.db import connection, transaction
 
-@transaction.atomic
+
 def generate_purchase_number():
     today = now().strftime("%Y%m%d")
-    prefix = f"PO-{today}"
-    # Lock rows for update to prevent race conditions
-    count = PurchaseBatch.objects.select_for_update().filter(
-        purchase_number__startswith=prefix
-    ).count()
-    new_number = count + 1
-    return f"{prefix}-{str(new_number).zfill(3)}"
+    prefix = f"PO-{today}-"
+    if connection.vendor == "postgresql" and connection.in_atomic_block:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(948271)")
+    latest = (
+        PurchaseBatch.all_objects.filter(purchase_number__startswith=prefix)
+        .order_by("-purchase_number")
+        .values_list("purchase_number", flat=True)
+        .first()
+    )
+    next_seq = 1
+    if latest:
+        try:
+            next_seq = int(latest.rsplit("-", 1)[-1]) + 1
+        except (TypeError, ValueError):
+            next_seq = PurchaseBatch.all_objects.filter(purchase_number__startswith=prefix).count() + 1
+    return f"{prefix}{str(next_seq).zfill(3)}"
 
 
 class PurchaseBatch(models.Model):
@@ -122,6 +132,9 @@ class PurchaseBatch(models.Model):
     company = models.ForeignKey('companies.Company', on_delete=models.CASCADE,
                                 related_name='purchase_batch_records', db_index=True,
                                 help_text="Company this purchase batch belongs to")
+    branch = models.ForeignKey('organization.Branch', on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='purchase_batches', db_index=True,
+                               help_text="Branch where this purchase batch was received")
     created_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='created_purchases', help_text="User who created this record")
     updated_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
@@ -138,6 +151,16 @@ class PurchaseBatch(models.Model):
             models.Index(fields=['company', 'status']),
             models.Index(fields=['company', 'supplier']),
             models.Index(fields=['company', 'fish']),
+            models.Index(
+                fields=['company', '-date'],
+                name='pb_comp_date_active_idx',
+                condition=models.Q(is_deleted=False),
+            ),
+            models.Index(
+                fields=['company', 'date'],
+                name='pb_comp_pending_idx',
+                condition=models.Q(is_deleted=False, pending_amount__gt=0),
+            ),
         ]
 
     def calculate_fields(self, explicit_pending=None):
@@ -167,13 +190,6 @@ class PurchaseBatch(models.Model):
         # or we could return it to save(). For now, let's just compute fields.
 
     def save(self, *args, **kwargs):
-        if not self.purchase_number:
-            self.purchase_number = generate_purchase_number()
-        # Legacy batch_number logic (optional, can be removed if not needed)
-        if not self.batch_number:
-            timestamp = timezone.now().strftime('%Y%m%d%H%M%S%f')
-            self.batch_number = f"BATCH-{timestamp}-{uuid.uuid4().hex[:6]}"
-        
         if not getattr(self, 'company_id', None):
             if getattr(self, 'tenant_id', None) and getattr(self.tenant, 'company_id', None):
                 self.company_id = self.tenant.company_id
@@ -198,7 +214,14 @@ class PurchaseBatch(models.Model):
         else:
             self.status = 'pending'
 
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            if not self.purchase_number:
+                self.purchase_number = generate_purchase_number()
+            # Legacy batch_number logic (optional, can be removed if not needed)
+            if not self.batch_number:
+                timestamp = timezone.now().strftime('%Y%m%d%H%M%S%f')
+                self.batch_number = f"BATCH-{timestamp}-{uuid.uuid4().hex[:6]}"
+            super().save(*args, **kwargs)
 
     def __str__(self):
         supplier_name = self.supplier.name if self.supplier else self.fisherman_name
@@ -226,21 +249,32 @@ class PurchaseBatch(models.Model):
         if amount_paid > total_expense:
             raise ValidationError({'amount_paid': 'Amount paid cannot exceed total expense.'})
 
-    def get_remaining_packages(self):
-        from django.db.models import Sum
+    def _active_sales_qs(self):
         from .sale import Sale
-        sold = Sale.objects.filter(batch=self).aggregate(total=Sum('number_of_packages_sold'))['total'] or 0
+        return Sale.objects.filter(
+            batch=self,
+            is_deleted=False,
+            is_returned=False,
+        ).exclude(status='cancelled')
+
+    def get_remaining_packages(self):
+        annotated_sold = getattr(self, '_annotated_sold_packages', None)
+        if annotated_sold is not None:
+            return self.number_of_packages - annotated_sold
+        from django.db.models import Sum
+        sold = self._active_sales_qs().aggregate(total=Sum('number_of_packages_sold'))['total'] or 0
         return self.number_of_packages - sold
 
     def get_sold_packages(self):
+        annotated_sold = getattr(self, '_annotated_sold_packages', None)
+        if annotated_sold is not None:
+            return annotated_sold
         from django.db.models import Sum
-        from .sale import Sale
-        return Sale.objects.filter(batch=self).aggregate(total=Sum('number_of_packages_sold'))['total'] or 0
+        return self._active_sales_qs().aggregate(total=Sum('number_of_packages_sold'))['total'] or 0
 
     def get_sales_summary(self):
         from django.db.models import Sum
-        from .sale import Sale
-        return Sale.objects.filter(batch=self).aggregate(
+        return self._active_sales_qs().aggregate(
             total_revenue=Sum('total_revenue'),
             total_cost=Sum('total_cost'),
             total_profit=Sum('profit'),

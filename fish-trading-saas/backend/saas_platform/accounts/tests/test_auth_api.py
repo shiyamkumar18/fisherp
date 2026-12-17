@@ -101,7 +101,7 @@ class TestLoginEndpoint:
         client = APIClient()
         response = client.post(self.LOGIN_URL, {"username": user.username, "password": "pass1234"})
         assert response.status_code == status.HTTP_200_OK
-        assert response.data.get("role") == "tenant_admin"
+        assert response.data.get("role") in {"owner", "organization_admin"}
 
     def test_login_response_contains_username(self):
         user = _make_user(role="trader")

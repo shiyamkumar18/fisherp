@@ -1,3 +1,5 @@
+import { formatINR } from "@/utils/currency";
+
 export default function OrderItems({ items, onChange, onAdd, onRemove }) {
   return (
     <div>
@@ -37,7 +39,7 @@ export default function OrderItems({ items, onChange, onAdd, onRemove }) {
             onChange={e => onChange(idx, "price", e.target.value)}
             required
           />
-          <div className="flex items-center">₹{Number(item.qty) * Number(item.price)}</div>
+          <div className="flex items-center">{formatINR(Number(item.qty) * Number(item.price))}</div>
           <button type="button" className="text-red-500" onClick={() => onRemove(idx)} disabled={items.length === 1}>✕</button>
         </div>
       ))}

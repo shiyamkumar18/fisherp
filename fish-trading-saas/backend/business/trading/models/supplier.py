@@ -30,7 +30,7 @@ class Supplier(models.Model):
     address = models.TextField(blank=True, null=True)
     place_of_origin = models.CharField(max_length=200, blank=True, null=True,
                                        help_text="Main fishing area/port")
-    id_number = models.CharField(max_length=50, blank=True, null=True, unique=True,
+    id_number = models.CharField(max_length=50, blank=True, null=True,
                                  help_text="ID card or license number")
     supplier_type = models.CharField(max_length=15, choices=SUPPLIER_TYPE_CHOICES, default='individual')
     bank_name = models.CharField(max_length=100, blank=True, null=True)
@@ -91,6 +91,13 @@ class Supplier(models.Model):
             models.Index(fields=['company', 'name']),
             models.Index(fields=['company', 'is_active']),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'id_number'],
+                condition=models.Q(id_number__isnull=False) & ~models.Q(id_number=''),
+                name='unique_company_supplier_id_number',
+            )
+        ]
 
     def __str__(self):
         return self.name
@@ -112,14 +119,14 @@ class Supplier(models.Model):
     def update_outstanding(self):
         from django.db.models import Sum
         from .purchase_batch import PurchaseBatch
-        purchases = PurchaseBatch.objects.filter(supplier=self).aggregate(
+        purchases = PurchaseBatch.objects.filter(supplier=self, is_deleted=False).aggregate(
             total=Sum('total_expense'),
             pending=Sum('pending_amount')
         )
         self.total_purchases = purchases['total'] or Decimal('0.00')
         self.outstanding_amount = purchases['pending'] or Decimal('0.00')
         self.total_paid = self.total_purchases - self.outstanding_amount
-        last_purchase = PurchaseBatch.objects.filter(supplier=self).order_by('-date').first()
+        last_purchase = PurchaseBatch.objects.filter(supplier=self, is_deleted=False).order_by('-date').first()
         if last_purchase:
             self.last_purchase_date = last_purchase.date
         self.save(update_fields=['total_purchases', 'total_paid', 'outstanding_amount', 'last_purchase_date'])

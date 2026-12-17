@@ -18,13 +18,9 @@ import {
 import { fetchSuppliers } from "@/services/supplierService";
 import { fetchFishTypes } from "@/services/productService";
 import ActivityTimeline from "@/components/shared/audit/ActivityTimeline";
+import { formatINR as baseFormatINR } from "@/utils/currency";
 
-const formatINR = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0);
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 export default function PurchaseDetailPage() {
   const { id } = useParams();
@@ -46,7 +42,7 @@ export default function PurchaseDetailPage() {
   const [formState, setFormState] = useState({
     supplier: "",
     fish: "",
-    purchase_type: "outright",
+    purchase_type: "direct",
     fisherman_name: "",
     place_of_buying: "",
     date: new Date().toISOString().split("T")[0],
@@ -111,7 +107,7 @@ export default function PurchaseDetailPage() {
       setFormState({
         supplier: data.supplier || "",
         fish: data.fish || "",
-        purchase_type: data.purchase_type || "outright",
+        purchase_type: data.purchase_type || "direct",
         fisherman_name: data.fisherman_name || "",
         place_of_buying: data.place_of_buying || "",
         date: data.date || new Date().toISOString().split("T")[0],
@@ -177,11 +173,26 @@ export default function PurchaseDetailPage() {
       toast({ message: "Supplier and Fish are required.", variant: "error" });
       return;
     }
+    if (Number(formState.number_of_packages) <= 0) {
+      toast({ message: "Packages must be greater than 0.", variant: "error" });
+      return;
+    }
+    if (Number(formState.package_weight) <= 0) {
+      toast({ message: "Weight per package must be greater than 0.", variant: "error" });
+      return;
+    }
+    if (Number(formState.price_per_kg) < 0 || Number(formState.amount_paid) < 0) {
+      toast({ message: "Amounts cannot be negative.", variant: "error" });
+      return;
+    }
+    const VALID_PURCHASE_TYPES = ["direct", "auction", "package", "bucket", "kg"];
+    const normalizedPurchaseType = VALID_PURCHASE_TYPES.includes(formState.purchase_type) ? formState.purchase_type : "direct";
     setSaving(true);
     try {
       if (isNew) {
         const payload = {
           ...formState,
+          purchase_type: normalizedPurchaseType,
           supplier: Number(formState.supplier),
           fish: Number(formState.fish),
           number_of_packages: Number(formState.number_of_packages),
@@ -198,7 +209,10 @@ export default function PurchaseDetailPage() {
         toast({ message: "Purchase batch created!" });
         navigate(`/dashboard/purchases/${newBatch.id}`);
       } else {
-        const payload = { ...formState };
+        const payload = {
+          ...formState,
+          purchase_type: normalizedPurchaseType,
+        };
         await updatePurchaseBatch(id, payload);
         toast({ message: "Purchase batch updated!" });
         loadBatchData();
@@ -319,6 +333,7 @@ export default function PurchaseDetailPage() {
                   onChange={(e) => handleInputChange("supplier", e.target.value)}
                   className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-textPrimary outline-none focus:border-primary disabled:opacity-50"
                 >
+                  <option value="">{suppliers.length === 0 ? "No suppliers found" : "Select supplier..."}</option>
                   {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </div>
@@ -330,7 +345,23 @@ export default function PurchaseDetailPage() {
                   onChange={(e) => handleInputChange("fish", e.target.value)}
                   className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-textPrimary outline-none focus:border-primary disabled:opacity-50"
                 >
+                  <option value="">{fishTypes.length === 0 ? "No fish species found" : "Select fish product..."}</option>
                   {fishTypes.map(f => <option key={f.id} value={f.id}>{f.name} ({f.unit_type_display || f.unit_type})</option>)}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-textSecondary">Purchase Type</label>
+                <select disabled={!canEditOverall && !isNew}
+                  value={["direct", "auction", "package", "bucket", "kg"].includes(formState.purchase_type) ? formState.purchase_type : "direct"}
+                  onChange={(e) => handleInputChange("purchase_type", e.target.value)}
+                  className="h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm text-textPrimary outline-none focus:border-primary disabled:opacity-50"
+                >
+                  <option value="direct">Direct</option>
+                  <option value="auction">Auction</option>
+                  <option value="package">Boxes</option>
+                  <option value="bucket">Bucket</option>
+                  <option value="kg">Kg</option>
                 </select>
               </div>
 

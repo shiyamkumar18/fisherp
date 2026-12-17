@@ -3,8 +3,6 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from django.contrib.auth import get_user_model
 from tests.factories import UserFactory, CompanyFactory, SubscriptionFactory
-from django.utils import timezone
-from saas_platform.accounts.models_audit import ImpersonationLog
 from business.trading.models import Supplier
 from services.base import BaseService
 
@@ -85,7 +83,7 @@ def test_platform_support_impersonation_data_access():
     company.save()
     
     # Create some tenant-specific data
-    supplier = Supplier.objects.create(
+    Supplier.objects.create(
         name="John Doe",
         phone="1234567890",
         company=company,
@@ -120,7 +118,7 @@ def test_platform_support_impersonation_data_access():
 def test_platform_service_scope_requires_a_verified_impersonation_context():
     platform_user = UserFactory(role="platform_operator")
     company = CompanyFactory()
-    supplier = Supplier.objects.create(
+    Supplier.objects.create(
         name="Scoped Supplier",
         phone="1234567890",
         company=company,

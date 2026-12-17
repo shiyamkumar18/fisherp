@@ -4,6 +4,7 @@ import OrderStatusBadge from "./OrderStatusBadge";
 import OrderActions from "./OrderActions";
 import { markDelivered, recordPayment } from "../service/orderService";
 import { useState } from "react";
+import { formatINR } from "@/utils/currency";
 
 
 export default function OrdersTable({ data: propData }) {
@@ -65,7 +66,7 @@ export default function OrdersTable({ data: propData }) {
               <td className="px-3 py-2 text-base font-semibold">{order.invoice_number || order.id}</td>
               <td className="px-3 py-2 text-sm text-secondary">{order.buyer_name || order.buyer}</td>
               <td className="px-3 py-2">
-                <span className="text-xl font-semibold">₹{order.final_amount?.toLocaleString?.() ?? order.total_amount ?? 0}</span>
+                <span className="text-xl font-semibold">{formatINR(order.final_amount ?? order.total_amount ?? 0)}</span>
               </td>
               <td className="px-3 py-2">
                 <OrderStatusBadge status={order.status || order.payment_status_display} />

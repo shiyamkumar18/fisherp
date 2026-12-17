@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
-import { CreditCard, RefreshCcw, Mail, MessageSquare, CheckCircle, Clock } from 'lucide-react';
-import { useToast } from "@/components/shared/toast-provider";
+import { CheckCircle2, Clock, Mail, RefreshCcw } from 'lucide-react';
 import clsx from 'clsx';
+import { formatINR as formatCur } from '@/utils/currency';
 
 export function FailedPaymentsRecovery({ failedBilling = [], onRecoveryAction }) {
-  const { push: toast } = useToast();
   const [selectedRecoveryId, setSelectedRecoveryId] = useState(failedBilling[0]?.id || null);
-  const [actionLoading, setActionLoading] = useState(null); // 'retry', 'email', 'sms' etc.
+  const [actionLoading, setActionLoading] = useState(null);
 
-  const selectedItem = failedBilling.find(b => b.id === selectedRecoveryId) || failedBilling[0];
+  const selectedItem = failedBilling.find((b) => b.id === selectedRecoveryId) || failedBilling[0];
 
   const handleAction = async (actionKey) => {
     if (!selectedItem) return;
@@ -20,93 +19,196 @@ export function FailedPaymentsRecovery({ failedBilling = [], onRecoveryAction })
     }
   };
 
+  if (!failedBilling.length) {
+    return (
+      <div className="bg-adminCard border border-adminBorder rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="p-2 rounded-lg bg-adminSuccess/10 border border-adminSuccess/25 text-adminSuccess shrink-0">
+            <CheckCircle2 size={16} />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-adminText">Dunning Recovery Console</h3>
+            <p className="text-xs text-adminMuted">
+              No failed subscription charges currently queued for manual retry or outreach.
+            </p>
+          </div>
+        </div>
+        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-adminSuccess/10 text-adminSuccess border border-adminSuccess/25">
+          0 Queued
+        </span>
+      </div>
+    );
+  }
+
   return (
-    <div className="bg-[#121215] border border-white/10 rounded-2xl overflow-hidden shadow-2xl mt-6 grid grid-cols-1 md:grid-cols-3 min-h-[360px]">
-      
-      {/* Left side list of failed payments */}
-      <div className="md:col-span-1 border-r border-white/5 bg-[#18181c] p-4 flex flex-col gap-3 overflow-y-auto max-h-[380px] custom-scrollbar">
-        <div className="border-b border-white/5 pb-2">
-          <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-            <Clock size={13} className="text-rose-400" /> Dunning Queue
-          </h4>
-          <span className="text-[10px] text-slate-500 block mt-0.5">Select a failed payment to view dunning parameters</span>
+    <div className="bg-adminCard border border-adminBorder rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-3">
+      {/* Left list of failed subscriptions */}
+      <div className="md:col-span-1 border-b md:border-b-0 md:border-r border-adminBorder bg-adminElevated/50 p-4 flex flex-col gap-3">
+        <div className="border-b border-adminBorder pb-2.5">
+          <h3 className="text-xs font-bold text-adminText uppercase tracking-wider flex items-center gap-1.5">
+            <Clock size={14} className="text-adminDanger" /> Dunning Queue
+          </h3>
+          <span className="text-[11px] text-adminMuted block mt-0.5">
+            Select an overdue account to inspect recovery details
+          </span>
         </div>
 
-        {failedBilling.map((bill) => {
-          const isSelected = selectedRecoveryId === bill.id || (!selectedRecoveryId && failedBilling[0]?.id === bill.id);
-          return (
-            <button
-              type="button"
-              key={bill.id}
-              onClick={() => setSelectedRecoveryId(bill.id)}
-              className={clsx(
-                "w-full p-3 rounded-lg border text-left cursor-pointer transition-all space-y-1.5 select-none",
-                isSelected 
-                  ? "bg-white/[0.04] border-indigo-500" 
-                  : "bg-black/30 border-white/5 hover:border-white/10"
-              )}
-            >
-              <div className="flex justify-between items-center text-xs">
-                <span className="font-bold text-slate-200 truncate max-w-[100px]">{bill.tenant_name}</span>
-                <span className="text-rose-400 font-mono font-bold">₹{Math.round(bill.amount_due).toLocaleString()}</span>
-              </div>
-              <p className="text-[9px] text-slate-500 font-mono truncate">{bill.subscription_id} | attempts: {bill.failed_attempts}</p>
-            </button>
-          );
-        })}
-        {failedBilling.length === 0 && (
-          <span className="text-xs text-slate-500 italic p-4 text-center block">No failed payment statuses reported.</span>
-        )}
+        <div className="space-y-2">
+          {failedBilling.map((bill) => {
+            const isSelected = selectedItem?.id === bill.id;
+            if (!failedBilling.length) {
+    return (
+      <div className="bg-adminCard border border-adminBorder rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="p-2 rounded-lg bg-adminSuccess/10 border border-adminSuccess/25 text-adminSuccess shrink-0">
+            <CheckCircle2 size={16} />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-adminText">Dunning Recovery Console</h3>
+            <p className="text-xs text-adminMuted">
+              No failed subscription charges currently queued for manual retry or outreach.
+            </p>
+          </div>
+        </div>
+        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-adminSuccess/10 text-adminSuccess border border-adminSuccess/25">
+          0 Queued
+        </span>
+      </div>
+    );
+  }
+
+  return (
+              <button
+                type="button"
+                key={bill.id}
+                aria-pressed={isSelected}
+                onClick={() => setSelectedRecoveryId(bill.id)}
+                className={clsx(
+                  'w-full p-3 rounded-lg border text-left cursor-pointer transition-colors space-y-1',
+                  isSelected
+                    ? 'bg-adminAccentSoft border-adminAccentStrong'
+                    : 'bg-adminInput border-adminBorder hover:border-adminAccent/40'
+                )}
+              >
+                <div className="flex justify-between items-center gap-2 text-xs">
+                  <span className="font-bold text-adminText truncate">{bill.tenant_name}</span>
+                  <span className="text-adminDanger font-mono font-bold tabular-nums shrink-0">
+                    {formatCur(bill.amount_due)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-adminMuted font-mono truncate">
+                  {bill.subscription_id || `SUB-${bill.id}`} · {bill.failed_attempts} attempt(s)
+                </p>
+              </button>
+            );
+          })}
+
+          {failedBilling.length === 0 && (
+            <div className="rounded-lg border border-dashed border-adminBorder p-4 text-center space-y-1">
+              <CheckCircle2 size={20} className="mx-auto text-adminSuccess" />
+              <p className="text-xs font-semibold text-adminText">No active dunning items</p>
+              <p className="text-[11px] text-adminMuted">Failed subscription collections will appear here.</p>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Center & Right side detailed recovery timeline */}
-      <div className="md:col-span-2 p-6 flex flex-col justify-between gap-5 bg-black/20">
+      {/* Right detail panel */}
+      <div className="md:col-span-2 p-5 flex flex-col justify-between gap-5 bg-adminCard">
         {selectedItem ? (
           <>
-            <div>
-              <div className="flex justify-between items-start border-b border-white/5 pb-3 mb-4">
+            <div className="space-y-4">
+              <div className="flex flex-wrap justify-between items-start gap-2 border-b border-adminBorder pb-3">
                 <div>
-                  <h4 className="text-sm font-bold text-slate-200">{selectedItem.tenant_name} Payment Status</h4>
-                  <span className="text-[10px] text-slate-500 font-mono">Subscription: {selectedItem.subscription_id || "—"}</span>
+                  <h4 className="text-sm font-bold text-adminText">{selectedItem.tenant_name} Payment Status</h4>
+                  <span className="text-[11px] text-adminMuted font-mono">
+                    Subscription: {selectedItem.subscription_id || `SUB-${selectedItem.id}`}
+                  </span>
                 </div>
-                <span className="text-[10px] font-bold px-2.5 py-1 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 uppercase tracking-wide">
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded bg-adminDanger/10 text-adminDanger border border-adminDanger/25 uppercase tracking-wide">
                   Failed attempts: {selectedItem.failed_attempts}
                 </span>
               </div>
 
-              <div className="flex min-h-24 items-center justify-center rounded-lg border border-dashed border-white/10 p-4 text-center text-xs text-slate-500">
-                Retry history and failure reasons are not provided by the API.
+              <div className="rounded-xl border border-adminBorder bg-adminInput p-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-adminMuted">Amount Due</span>
+                  <span className="font-mono font-bold text-adminDanger tabular-nums">
+                    {formatCur(selectedItem.amount_due)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-adminMuted">Plan Tier</span>
+                  <span className="font-semibold uppercase text-adminText">{selectedItem.tier || 'Unassigned'}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-adminMuted">Risk Level</span>
+                  <span className="font-semibold text-adminWarning">{selectedItem.risk_level || 'Medium'}</span>
+                </div>
+                <div className="pt-2 border-t border-adminBorder text-xs text-adminMuted">
+                  {selectedItem.failure_reason || 'Payment failure flagged on subscription record.'}
+                </div>
               </div>
             </div>
 
-            {/* Manual recovery toolbar actions */}
-            <div className="border-t border-white/5 pt-4 space-y-3 shrink-0">
-              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block">Manual Recovery Protocols</span>
-              
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
+            <div className="border-t border-adminBorder pt-4 space-y-2.5 shrink-0">
+              <span className="text-[10px] font-bold text-adminMuted uppercase tracking-wider block">
+                Recovery Actions
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {[
-                  { id: 'manual_retry', label: 'Clear Failed Status', icon: <RefreshCcw size={11} />, style: 'bg-indigo-600 hover:bg-indigo-500 text-white' },
-                  { id: 'email_reminder', label: 'Send Tenant Notice', icon: <Mail size={11} />, style: 'bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10' }
+                  {
+                    id: 'manual_retry',
+                    label: 'Clear Failed Status',
+                    icon: <RefreshCcw size={12} />,
+                    style: 'bg-adminAccentStrong hover:bg-adminAccent text-adminCtaText font-bold',
+                  },
+                  {
+                    id: 'email_reminder',
+                    label: 'Send Tenant Notice',
+                    icon: <Mail size={12} />,
+                    style: 'bg-adminElevated hover:bg-adminHover text-adminText font-semibold border border-adminBorder',
+                  },
                 ].map((act) => {
                   const isCurrLoading = actionLoading === act.id;
-                  return (
+                  if (!failedBilling.length) {
+    return (
+      <div className="bg-adminCard border border-adminBorder rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="p-2 rounded-lg bg-adminSuccess/10 border border-adminSuccess/25 text-adminSuccess shrink-0">
+            <CheckCircle2 size={16} />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-adminText">Dunning Recovery Console</h3>
+            <p className="text-xs text-adminMuted">
+              No failed subscription charges currently queued for manual retry or outreach.
+            </p>
+          </div>
+        </div>
+        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-adminSuccess/10 text-adminSuccess border border-adminSuccess/25">
+          0 Queued
+        </span>
+      </div>
+    );
+  }
+
+  return (
                     <button
                       key={act.id}
                       type="button"
                       disabled={actionLoading !== null}
                       onClick={() => handleAction(act.id)}
                       className={clsx(
-                        "h-8 px-2 text-[9px] font-bold rounded-lg flex items-center justify-center gap-1 transition-all select-none",
-                        act.style,
-                        isCurrLoading && "opacity-50"
+                        'h-9 px-3 text-xs rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50',
+                        act.style
                       )}
                     >
                       {isCurrLoading ? (
-                        <div className="w-3 h-3 border border-current border-t-transparent rounded-full animate-spin" />
+                        <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
                       ) : (
                         act.icon
                       )}
-                      <span className="truncate">{act.label}</span>
+                      <span>{act.label}</span>
                     </button>
                   );
                 })}
@@ -114,13 +216,15 @@ export function FailedPaymentsRecovery({ failedBilling = [], onRecoveryAction })
             </div>
           </>
         ) : (
-          <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center space-y-2 p-8">
-            <CheckCircle className="w-10 h-10 text-emerald-500" />
-            <p className="text-sm font-semibold">No failed payment statuses reported.</p>
+          <div className="flex-1 flex flex-col items-center justify-center text-center py-8 px-4 space-y-1.5">
+            <CheckCircle2 size={24} className="text-adminSuccess" />
+            <p className="text-sm font-semibold text-adminText">All subscription payments healthy</p>
+            <p className="text-xs text-adminMuted max-w-sm">
+              When a subscription enters <span className="font-mono">payment_failed</span> or records failed attempts, you can review and clear recovery holds here.
+            </p>
           </div>
         )}
       </div>
-
     </div>
   );
 }

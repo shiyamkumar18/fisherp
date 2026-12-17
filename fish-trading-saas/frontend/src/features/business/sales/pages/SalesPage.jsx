@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { 
   TrendingUp, Plus, Search, Calendar, User, FileText, 
@@ -9,13 +9,9 @@ import Button from "@/components/ui/button";
 import { fetchSales, deleteSale } from "@/services/salesService";
 import { useToast } from "@/components/shared/toast-provider";
 import { usePermission } from "@/hooks/usePermission";
+import { formatINR as baseFormatINR } from "@/utils/currency";
 
-const formatINR = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0);
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 const PAYMENT_CLS = {
   pending: "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200/50 dark:border-amber-900/50",
@@ -34,20 +30,24 @@ export default function SalesPage() {
   const isEditable = canEditForm("sales");
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const loadData = async () => {
+  const loadData = async (signal) => {
     setLoading(true);
     try {
-      const sData = await fetchSales();
-      setSales(sData);
+      const sData = await fetchSales({ signal });
+      if (!signal?.aborted) setSales(sData);
     } catch (e) {
-      toast({ message: e?.message || "Failed to fetch sales assets.", variant: "error" });
+      if (!signal?.aborted && !e?.isCanceled && e?.code !== "ERR_CANCELED" && e?.name !== "CanceledError") {
+        toast({ message: e?.message || "Failed to fetch sales assets.", variant: "error" });
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    const controller = new AbortController();
+    loadData(controller.signal);
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -75,6 +75,11 @@ export default function SalesPage() {
     s.batch_number?.toLowerCase().includes(search.toLowerCase())
   );
 
+  const activeSales = useMemo(
+    () => sales.filter((s) => !s.is_returned && s.status !== "cancelled"),
+    [sales]
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -96,7 +101,7 @@ export default function SalesPage() {
           <p className="text-xs font-bold uppercase tracking-wider text-textSecondary mb-1">Invoiced Sum</p>
           <div className="flex items-center justify-between">
             <span className="text-2xl font-extrabold text-textPrimary">
-              {formatINR(sales.reduce((sum, s) => sum + (s.final_amount || 0), 0))}
+              {formatINR(activeSales.reduce((sum, s) => sum + (Number(s.final_amount) || 0), 0))}
             </span>
             <TrendingUp className="h-5 w-5 text-primary opacity-65" />
           </div>
@@ -105,7 +110,7 @@ export default function SalesPage() {
           <p className="text-xs font-bold uppercase tracking-wider text-textSecondary mb-1">Total Received</p>
           <div className="flex items-center justify-between">
             <span className="text-2xl font-extrabold text-success">
-              {formatINR(sales.reduce((sum, s) => sum + (s.amount_received || 0), 0))}
+              {formatINR(activeSales.reduce((sum, s) => sum + (Number(s.amount_received) || 0), 0))}
             </span>
             <CheckCircle2 className="h-5 w-5 text-success opacity-65" />
           </div>
@@ -114,7 +119,7 @@ export default function SalesPage() {
           <p className="text-xs font-bold uppercase tracking-wider text-textSecondary mb-1">Outstanding Balance</p>
           <div className="flex items-center justify-between">
             <span className="text-2xl font-extrabold text-amber-500">
-              {formatINR(sales.reduce((sum, s) => sum + (s.pending_amount || 0), 0))}
+              {formatINR(activeSales.reduce((sum, s) => sum + (Number(s.pending_amount) || 0), 0))}
             </span>
             <DollarSign className="h-5 w-5 text-amber-500 opacity-65" />
           </div>
@@ -124,7 +129,7 @@ export default function SalesPage() {
             <p className="text-xs font-bold uppercase tracking-wider text-textSecondary mb-1">Estimated Profits</p>
             <div className="flex items-center justify-between">
               <span className="text-2xl font-extrabold text-textPrimary">
-                {formatINR(sales.reduce((sum, s) => sum + (s.profit || 0), 0))}
+                {formatINR(activeSales.reduce((sum, s) => sum + (Number(s.profit) || 0), 0))}
               </span>
             </div>
           </Card>

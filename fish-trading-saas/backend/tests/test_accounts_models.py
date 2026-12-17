@@ -14,12 +14,13 @@ pytestmark = pytest.mark.django_db
 
 
 class TestUserCreation:
-    """Basic user creation across all roles."""
+    """Basic user creation across canonical roles + legacy aliases."""
 
     def test_create_tenant_admin(self):
         user = UserFactory(role="tenant_admin")
         assert user.pk is not None
-        assert user.role == "tenant_admin"
+        assert user.role == "owner"
+        assert user.legacy_role == "tenant_admin"
         assert user.company is not None
 
     def test_create_accountant(self):
@@ -31,16 +32,18 @@ class TestUserCreation:
     def test_create_trader(self):
         company = CompanyFactory()
         user = UserFactory(role="trader", company=company)
-        assert user.role == "trader"
+        assert user.role == "staff"
+        assert "trading_and_sales" in user.permission_groups
 
     def test_create_store_user(self):
         company = CompanyFactory()
         user = UserFactory(role="store", company=company)
-        assert user.role == "store"
+        assert user.role == "staff"
+        assert "store_operations" in user.permission_groups
 
     def test_create_platform_operator(self):
         user = UserFactory(role="platform_operator")
-        assert user.role == "platform_operator"
+        assert user.role == "platform_superadmin"
         assert user.company is None
 
     def test_create_platform_support(self):
@@ -95,8 +98,11 @@ class TestRoleHierarchy:
 
     def test_store_is_below_trader_and_above_basic_roles(self):
         assert (
-            ROLE_HIERARCHY["trader"]
-            > ROLE_HIERARCHY["store"]
+            ROLE_HIERARCHY["owner"]
+            > ROLE_HIERARCHY["organization_admin"]
+            > ROLE_HIERARCHY["accountant"]
+            > ROLE_HIERARCHY["operations_manager"]
+            > ROLE_HIERARCHY["branch_manager"]
             > ROLE_HIERARCHY["staff"]
             > ROLE_HIERARCHY["viewer"]
         )

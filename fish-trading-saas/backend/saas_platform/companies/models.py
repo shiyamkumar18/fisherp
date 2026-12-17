@@ -100,6 +100,13 @@ class Company(models.Model):
                 suffix_text = f"-{suffix}"
                 self.slug = f"{base_slug[:max_length - len(suffix_text)]}{suffix_text}"
                 suffix += 1
+        if self._state.adding:
+            current_settings = dict(self.settings or {})
+            if 'currency' not in current_settings and (
+                not self.country or str(self.country).strip().lower() == 'india'
+            ):
+                current_settings['currency'] = 'INR'
+                self.settings = current_settings
         super().save(*args, **kwargs)
 
     def __str__(self):

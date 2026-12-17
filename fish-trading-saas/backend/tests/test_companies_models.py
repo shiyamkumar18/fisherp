@@ -130,3 +130,17 @@ class TestCompanyBusinessInfoFields:
     def test_login_url_includes_slug(self):
         company = CompanyFactory(slug="test-co")
         assert "test-co" in company.login_url
+
+    def test_indian_company_defaults_currency_to_inr(self):
+        company = CompanyFactory()
+        assert company.country == "India"
+        assert company.settings.get("currency") == "INR"
+
+    def test_company_preserves_explicit_non_indian_currency(self):
+        company = Company.objects.create(
+            name="Dubai Seafood Traders",
+            slug="dubai-seafood",
+            country="UAE",
+            settings={"currency": "AED"},
+        )
+        assert company.settings.get("currency") == "AED"

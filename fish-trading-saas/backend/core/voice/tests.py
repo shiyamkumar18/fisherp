@@ -2,12 +2,14 @@
 Voice Assistant Tests
 """
 
+from datetime import timedelta
 from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.test import APITestCase, APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 from saas_platform.companies.models import Company
+from saas_platform.subscriptions.models import Subscription, SubscriptionTier
 from core.voice.models import (
     VoiceSession, VoiceCommand, FishNameAlias
 )
@@ -16,6 +18,21 @@ from core.voice.services.fish_normalizer import FishNormalizer
 import io
 
 User = get_user_model()
+
+
+def _create_active_subscription(company, user):
+    tier, _ = SubscriptionTier.objects.get_or_create(
+        name='basic',
+        defaults={'max_users': 10, 'max_storage_gb': 5, 'price_monthly': 29, 'price_yearly': 290},
+    )
+    return Subscription.objects.create(
+        company=company,
+        tenant=user,
+        tier=tier,
+        status='active',
+        start_date=timezone.now(),
+        expiry_date=timezone.now() + timedelta(days=30),
+    )
 
 
 class VoiceSessionAPITestCase(APITestCase):
@@ -30,6 +47,7 @@ class VoiceSessionAPITestCase(APITestCase):
             password='testpass123',
             company=self.company
         )
+        _create_active_subscription(self.company, self.user)
         
         # Generate JWT token
         refresh = RefreshToken.for_user(self.user)
@@ -252,6 +270,7 @@ class VoiceCommandProcessingTestCase(APITestCase):
             password='testpass123',
             company=self.company
         )
+        _create_active_subscription(self.company, self.user)
         
         # Generate JWT token
         refresh = RefreshToken.for_user(self.user)
@@ -313,6 +332,7 @@ class VoiceSettingsAPITestCase(APITestCase):
             password='testpass123',
             company=self.company
         )
+        _create_active_subscription(self.company, self.user)
         
         refresh = RefreshToken.for_user(self.user)
         self.token = str(refresh.access_token)
@@ -356,6 +376,7 @@ class VoiceAnalyticsTestCase(TestCase):
             password='testpass123',
             company=self.company
         )
+        _create_active_subscription(self.company, self.user)
 
     def test_analytics_tracking(self):
         """Test that analytics are tracked"""
@@ -436,6 +457,7 @@ class VoiceIntegrationTestCase(TestCase):
             password='testpass123',
             company=self.company
         )
+        _create_active_subscription(self.company, self.user)
 
     def test_full_voice_purchase_workflow(self):
         """Test complete purchase voice workflow"""

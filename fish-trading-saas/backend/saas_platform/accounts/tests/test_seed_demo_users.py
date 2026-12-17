@@ -84,12 +84,31 @@ class SeedDemoUsersCommandTests(TestCase):
         for username, role, is_superuser in DEMO_ACCOUNTS:
             user = User.objects.get(username=username)
             self.assertTrue(user.is_active)
-            self.assertEqual(user.role, role)
+            canonical_expected = {
+                "platform_operator": "platform_superadmin",
+                "platform_support_manager": "platform_operations",
+                "platform_customer_success": "platform_operations",
+                "platform_sales_manager": "platform_operations",
+                "platform_onboarding": "platform_operations",
+                "platform_billing": "platform_finance",
+                "platform_support_l2": "platform_support",
+                "platform_support_l1": "platform_support",
+                "tenant_admin": "owner" if username == "owner_demo" else "organization_admin",
+                "purchase_manager": "staff",
+                "inventory_manager": "staff",
+                "auction_manager": "staff",
+                "supervisor": "staff",
+                "trader": "staff",
+                "sales_staff": "staff",
+                "store": "staff",
+                "store_accounts": "staff",
+            }.get(role, role)
+            self.assertEqual(user.role, canonical_expected)
             self.assertEqual(user.is_superuser, is_superuser)
             self.assertEqual(
                 user.is_staff,
                 is_superuser
-                or role in {"platform_operator", "platform_support", "tenant_admin"},
+                or canonical_expected in {"platform_superadmin", "platform_operations", "platform_support", "owner", "organization_admin"},
             )
             self.assertEqual(
                 user.company_id,
@@ -133,8 +152,26 @@ class SeedDemoUsersCommandTests(TestCase):
                 )
                 self.assertEqual(response.status_code, 200, response.data)
                 self.assertIn("access", response.data)
-                expected_role = "platform_maintainer" if username == "superadmin" else role
-                self.assertEqual(response.data["role"], expected_role)
+                expected_canonical = {
+                    "platform_operator": "platform_superadmin",
+                    "platform_support_manager": "platform_operations",
+                    "platform_customer_success": "platform_operations",
+                    "platform_sales_manager": "platform_operations",
+                    "platform_onboarding": "platform_operations",
+                    "platform_billing": "platform_finance",
+                    "platform_support_l2": "platform_support",
+                    "platform_support_l1": "platform_support",
+                    "tenant_admin": "owner" if username == "owner_demo" else "organization_admin",
+                    "purchase_manager": "staff",
+                    "inventory_manager": "staff",
+                    "auction_manager": "staff",
+                    "supervisor": "staff",
+                    "trader": "staff",
+                    "sales_staff": "staff",
+                    "store": "staff",
+                    "store_accounts": "staff",
+                }.get(role, role)
+                self.assertEqual(response.data["role"], expected_canonical)
                 expected_redirect = (
                     "/platform/dashboard.html"
                     if role.startswith("platform_")
@@ -236,7 +273,7 @@ class SeedDemoUsersCommandTests(TestCase):
 
         existing.refresh_from_db()
         self.assertTrue(existing.is_superuser)
-        self.assertEqual(existing.role, "platform_operator")
+        self.assertEqual(existing.role, "platform_superadmin")
         self.assertEqual(User.objects.count(), 1)
         self.assertFalse(self.credentials_path.exists())
 

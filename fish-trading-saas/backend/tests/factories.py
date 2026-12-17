@@ -39,7 +39,8 @@ def UserFactory(
     username = username or f"user_{uuid.uuid4().hex[:8]}"
     email = email or f"{username}@test.com"
 
-    platform_roles = {"platform_operator", "platform_support"}
+    from saas_platform.accounts.models import LEGACY_PLATFORM_ROLES, PLATFORM_ROLES
+    platform_roles = PLATFORM_ROLES | LEGACY_PLATFORM_ROLES
     if role in platform_roles:
         company = None
     elif company is None:
@@ -183,5 +184,6 @@ def SubscriptionTierFactory(name=None, **kwargs):
 def SubscriptionFactory(company=None, tier=None, status="active", **kwargs):
     if company is None:
         company = CompanyFactory()
-    tier = tier or SubscriptionTierFactory(name="basic")
+    if tier is None:
+        tier = SubscriptionTier.objects.filter(name="basic").first() or SubscriptionTierFactory(name="basic")
     return Subscription.objects.create(tier=tier, status=status, company=company, **kwargs)

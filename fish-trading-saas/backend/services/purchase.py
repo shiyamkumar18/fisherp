@@ -36,7 +36,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from saas_platform.accounts.models_audit import AuditLog
-from business.trading.models import Fish, Inventory, PurchaseBatch, Supplier
+from business.trading.models import Fish, Inventory, Payment, PurchaseBatch, Supplier
 
 logger = logging.getLogger(__name__)
 
@@ -377,41 +377,51 @@ class PurchaseService:
         # 3. Resolve supplier (may raise SupplierNotFoundError)
         supplier = PurchaseService._resolve_supplier(company, user, supplier_id, supplier_name)
 
-        # 4. Create one batch + inventory record per line-item
+        # 4. Create one batch + inventory (+ payment if paid) per line-item
         created_batches: list[BatchResult] = []
         total_amount = Decimal("0")
+        total_paid_applied = Decimal("0")
+        remaining_to_allocate = amount_paid_dec
         purchase_date = timezone.now().date()
 
         for item in items:  # type: ignore[union-attr]
-            batch_result = PurchaseService._create_single_batch(
+            batch_result, batch_paid, remaining_to_allocate = PurchaseService._create_single_batch(
                 user=user,
                 company=company,
                 supplier=supplier,
                 item=item,
                 payment_method=payment_method,
-                amount_paid=amount_paid_dec,
+                amount_paid=remaining_to_allocate,
                 notes=notes,
                 purchase_date=purchase_date,
             )
             created_batches.append(batch_result)
             total_amount += batch_result.total_cost
+            total_paid_applied += batch_paid
 
         # 5. Update supplier ledger atomically (inside the same savepoint)
         if supplier is not None:
-            PurchaseService._update_supplier_ledger(supplier, total_amount, purchase_date)
+            PurchaseService._update_supplier_ledger(
+                supplier,
+                total_amount,
+                total_paid_applied,
+                purchase_date,
+            )
 
         # 6. Calculate pending amount for response
         if payment_method == "cash":
+            effective_paid = total_amount
             pending = Decimal("0")
         else:
-            pending = max(Decimal("0"), total_amount - amount_paid_dec)
+            effective_paid = total_paid_applied
+            pending = max(Decimal("0"), total_amount - effective_paid)
 
         return PurchaseResult(
             success=True,
             batches=created_batches,
             total_amount=total_amount,
             payment_method=payment_method,
-            amount_paid=amount_paid_dec,
+            amount_paid=effective_paid,
             pending_amount=pending,
             errors=[],
         )
@@ -426,7 +436,7 @@ class PurchaseService:
         amount_paid: Decimal,
         notes: str | None,
         purchase_date: date,
-    ) -> BatchResult:
+    ) -> tuple[BatchResult, Decimal, Decimal]:
         """
         Create one :class:`~trading.models.PurchaseBatch` and its
         corresponding :class:`~trading.models.Inventory` record.
@@ -444,28 +454,40 @@ class PurchaseService:
 
         qty = Decimal(str(item["qty"]))
         cost_price = Decimal(str(item["cost_price"]))
-        total_cost = qty * cost_price
+        labour_cost = Decimal(str(item.get("labour_cost", 0) or 0))
+        ice_cost = Decimal(str(item.get("ice_cost", 0) or 0))
+        transport_cost = Decimal(str(item.get("transport_cost", 0) or 0))
+        commission_cost = Decimal(str(item.get("commission_cost", 0) or 0))
+        other_cost = Decimal(str(item.get("other_cost", 0) or 0))
+
+        fish_cost = qty * cost_price
+        total_cost = fish_cost + labour_cost + ice_cost + transport_cost + commission_cost + other_cost
+        effective_unit_cost = (total_cost / qty) if qty > 0 else cost_price
 
         trend = PurchaseService.get_price_trend_indicator(fish, cost_price)
         batch_id = PurchaseService.generate_batch_id(company, purchase_date)
 
-        # Determine payment status
+        # Allocate payment sequentially across batches so multi-item purchases never double-deduct amount_paid
         if payment_method == "cash":
             batch_paid = total_cost  # fully settled on creation
             batch_pending = Decimal("0")
             batch_status = "paid"
+            remaining_paid = max(Decimal("0"), amount_paid - total_cost)
         elif amount_paid >= total_cost:
             batch_paid = total_cost
             batch_pending = Decimal("0")
             batch_status = "paid"
+            remaining_paid = amount_paid - total_cost
         elif amount_paid > 0:
             batch_paid = amount_paid
             batch_pending = total_cost - amount_paid
             batch_status = "partial"
+            remaining_paid = Decimal("0")
         else:
             batch_paid = Decimal("0")
             batch_pending = total_cost
             batch_status = "pending"
+            remaining_paid = Decimal("0")
 
         # Compose notes with trend annotation
         composed_notes = f"{notes or ''} [Trend: {trend}]".strip()
@@ -483,14 +505,14 @@ class PurchaseService:
             package_weight=qty,
             total_weight=qty,           # will be recalculated by model.save()
             price_per_kg=cost_price,
-            fish_cost=total_cost,       # will be recalculated by model.save()
-            labour_cost=Decimal("0"),
-            ice_cost=Decimal("0"),
-            transport_cost=Decimal("0"),
-            commission_cost=Decimal("0"),
-            other_cost=Decimal("0"),
+            fish_cost=fish_cost,        # will be recalculated by model.save()
+            labour_cost=labour_cost,
+            ice_cost=ice_cost,
+            transport_cost=transport_cost,
+            commission_cost=commission_cost,
+            other_cost=other_cost,
             total_expense=total_cost,   # will be recalculated by model.save()
-            actual_cost_per_kg=cost_price,
+            actual_cost_per_kg=effective_unit_cost,
             cost_per_package=total_cost,
             amount_paid=batch_paid,
             pending_amount=batch_pending,
@@ -501,6 +523,25 @@ class PurchaseService:
         )
         # model.save() auto-generates purchase_number and recalculates fields
         batch.save()
+
+        # Record corresponding Payment entry whenever upfront settlement > 0
+        if batch_paid > 0:
+            Payment.objects.create(
+                payment_type="purchase",
+                payment_mode=payment_method if payment_method in {"cash", "upi", "credit"} else "cash",
+                purchase_batch=batch,
+                supplier=supplier,
+                amount=batch_paid,
+                date=purchase_date,
+                notes=f"Purchase payment for {batch.batch_number or batch.purchase_number}",
+                status="paid",
+                allocated_amount=batch_paid,
+                unallocated_balance=Decimal("0.00"),
+                paid_at=timezone.now(),
+                processed_by=user,
+                tenant=user,
+                company=company,
+            )
 
         # Create inventory record (stock is initialised here, not via update_stock)
         inventory = Inventory.objects.create(
@@ -545,14 +586,18 @@ class PurchaseService:
                 audit_exc,
             )
 
-        return BatchResult(
-            batch_id=batch_id,
-            batch_number=str(batch.batch_number or batch.purchase_number),
-            fish_name=str(fish.name),
-            qty=qty,
-            cost_price=cost_price,
-            total_cost=total_cost,
-            price_trend=trend,
+        return (
+            BatchResult(
+                batch_id=batch_id,
+                batch_number=str(batch.batch_number or batch.purchase_number),
+                fish_name=str(fish.name),
+                qty=qty,
+                cost_price=cost_price,
+                total_cost=total_cost,
+                price_trend=trend,
+            ),
+            batch_paid,
+            remaining_paid,
         )
 
     # ------------------------------------------------------------------
@@ -563,20 +608,31 @@ class PurchaseService:
     def _update_supplier_ledger(
         supplier: Supplier,
         purchase_total: Decimal,
+        amount_paid: Decimal,
         purchase_date: date,
     ) -> None:
         """
-        Atomically increment supplier's running totals.
+        Atomically update supplier running totals (purchases, paid, and net outstanding).
 
         Uses ``select_for_update()`` to prevent concurrent writes from
         racing under high load.
         """
         locked = Supplier.all_objects.select_for_update().get(pk=supplier.pk)
+        net_outstanding = max(Decimal("0"), purchase_total - amount_paid)
         locked.total_purchases = (locked.total_purchases or Decimal("0")) + purchase_total
-        locked.outstanding_amount = (locked.outstanding_amount or Decimal("0")) + purchase_total
+        locked.total_paid = (locked.total_paid or Decimal("0")) + amount_paid
+        locked.outstanding_amount = (locked.outstanding_amount or Decimal("0")) + net_outstanding
         locked.last_purchase_date = purchase_date
+        if amount_paid > 0:
+            locked.last_payment_date = purchase_date
         locked.save(
-            update_fields=["total_purchases", "outstanding_amount", "last_purchase_date"]
+            update_fields=[
+                "total_purchases",
+                "total_paid",
+                "outstanding_amount",
+                "last_purchase_date",
+                "last_payment_date",
+            ]
         )
 
     # ------------------------------------------------------------------
