@@ -10,8 +10,12 @@ export default {
       colors: {
         bg: "var(--bg)",
         surface: "var(--surface)",
+        headerBg: "var(--header-bg)",
+        heroBg: "var(--hero-bg)",
+        bgSecondary: "var(--bg-secondary)",
+        footerBg: "var(--footer-bg)",
         border: "var(--border)",
-        
+
         // Layered Surfaces
         sidebar: "var(--bg-sidebar)",
         card: "var(--bg-card)",
@@ -23,6 +27,9 @@ export default {
 
         primary: "var(--primary)",
         primaryHover: "var(--primary-hover)",
+        ctaText: "var(--cta-text)",
+        gold: "var(--gold)",
+        goldSoft: "var(--gold-soft)",
         success: "var(--success)",
         danger: "var(--danger)",
         warning: "var(--warning)",
@@ -30,48 +37,33 @@ export default {
         textPrimary: "var(--text-primary)",
         textSecondary: "var(--text-secondary)",
       },
-      fontSize: {
-        xs: ["0.75rem", { lineHeight: "1.5" }],
-        sm: ["0.875rem", { lineHeight: "1.5" }],
-        base: ["1rem", { lineHeight: "1.75" }],
-        lg: ["1.125rem", { lineHeight: "2" }],
-        xl: ["1.25rem", { lineHeight: "2.25" }],
-        "2xl": ["1.5rem", { lineHeight: "2.5" }],
-        "3xl": ["1.875rem", { lineHeight: "2.75" }],
-        "4xl": ["2.25rem", { lineHeight: "3" }],
-      },
-      spacing: {
-        4: "1rem",
-        6: "1.5rem",
-        8: "2rem",
-        12: "3rem",
+      fontFamily: {
+        sans: ["Plus Jakarta Sans", "ui-sans-serif", "system-ui", "sans-serif"],
+        display: ["Cormorant Garamond", "Georgia", "serif"],
       },
       borderRadius: {
         xl: "12px",
       },
       boxShadow: {
-        sm: "0 1px 2px rgba(16,30,54,0.04)",
-        DEFAULT: "0 2px 8px rgba(16,30,54,0.08)",
-        md: "0 10px 24px rgba(15, 23, 42, 0.08)",
-        lg: "0 16px 32px rgba(16,30,54,0.12)",
-      },
-      fontFamily: {
-        sans: ["Manrope", "ui-sans-serif", "system-ui", "sans-serif"],
+        sm: "0 1px 3px rgba(16, 36, 58, 0.05)",
+        DEFAULT: "0 6px 20px rgba(16, 36, 58, 0.07)",
+        md: "0 12px 32px -8px rgba(16, 36, 58, 0.10)",
+        lg: "0 20px 48px -12px rgba(16, 36, 58, 0.14)",
       },
       keyframes: {
         wave: {
-          '0%': { transform: 'rotate(0.0deg)' },
-          '10%': { transform: 'rotate(14.0deg)' },
-          '20%': { transform: 'rotate(-8.0deg)' },
-          '30%': { transform: 'rotate(14.0deg)' },
-          '40%': { transform: 'rotate(-4.0deg)' },
-          '50%': { transform: 'rotate(10.0deg)' },
-          '60%': { transform: 'rotate(0.0deg)' },
-          '100%': { transform: 'rotate(0.0deg)' },
+          "0%": { transform: "rotate(0.0deg)" },
+          "10%": { transform: "rotate(14.0deg)" },
+          "20%": { transform: "rotate(-8.0deg)" },
+          "30%": { transform: "rotate(14.0deg)" },
+          "40%": { transform: "rotate(-4.0deg)" },
+          "50%": { transform: "rotate(10.0deg)" },
+          "60%": { transform: "rotate(0.0deg)" },
+          "100%": { transform: "rotate(0.0deg)" },
         },
       },
       animation: {
-        wave: 'wave 2s infinite',
+        wave: "wave 2s infinite",
       },
     },
   },

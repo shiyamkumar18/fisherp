@@ -41,7 +41,7 @@ class Command(BaseCommand):
                 
                 # Also set safe defaults for billing fields if they are missing
                 sub.price = sub.tier.price_monthly if sub.tier else 0
-                sub.currency = "USD"
+                sub.currency = "INR"
                 sub.is_trial = (sub.status == 'trial')
                 
                 sub.save(update_fields=['subscription_id', 'price', 'currency', 'is_trial'])

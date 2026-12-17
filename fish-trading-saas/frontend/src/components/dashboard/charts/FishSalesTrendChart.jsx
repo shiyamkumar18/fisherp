@@ -5,6 +5,9 @@ import Card from "@/components/ui/card";
 import Button from "@/components/ui/button";
 import Skeleton from "@/components/ui/skeleton";
 import { useResponsiveChartWidth } from "./useResponsiveChartWidth";
+import { formatINR as baseFormatINR } from "@/utils/currency";
+
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 export function FishSalesTrendChart({ data = [] }) {
   const [hoveredPoint, setHoveredPoint] = useState(null);
@@ -14,7 +17,7 @@ export function FishSalesTrendChart({ data = [] }) {
     return (
       <div className="w-full h-[180px] flex flex-col items-center justify-center text-textSecondary text-sm">
         <p className="mb-2">No fish sales available</p>
-        <Button variant="outline" size="sm" onClick={() => window.location.href='/sales/new'}>Create Sale</Button>
+        <Button variant="outline" size="sm" onClick={() => window.location.assign('/dashboard/sales/new')}>Create Sale</Button>
       </div>
     );
   }

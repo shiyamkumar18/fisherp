@@ -10,10 +10,10 @@ Provides deep business analytics for:
 """
 
 from django.db.models import Sum, Count, F, DecimalField, Value, Case, When
-from django.db.models.functions import TruncDate, Coalesce
+from django.db.models.functions import TruncDate, TruncWeek, TruncMonth, Coalesce
 from django.utils import timezone
 from datetime import timedelta
-from business.trading.models import PurchaseBatch, Sale
+from business.trading.models import PurchaseBatch, Sale, Payment
 from business.trading.models.inventory import Inventory
 
 
@@ -42,13 +42,14 @@ class AnalyticsService:
         if not start_date:
             start_date = end_date - timedelta(days=30)
         
-        # Get sales with profit/loss
+        # Get sales with profit/loss (exclude returned and cancelled sales)
         sales_data = Sale.objects.filter(
             company=self.company,
             date__gte=start_date,
             date__lte=end_date,
-            is_deleted=False
-        ).annotate(
+            is_deleted=False,
+            is_returned=False,
+        ).exclude(status='cancelled').annotate(
             date_only=TruncDate('date'),
             profit_value=Coalesce(F('profit'), Value(0), output_field=DecimalField()),
             loss_value=Case(
@@ -102,19 +103,19 @@ class AnalyticsService:
         # Get inventory status by fish
         inventory_data = Inventory.objects.filter(
             company=self.company,
-            batch__date__gte=start_date,
-            batch__date__lte=end_date,
+            purchase_batch__date__gte=start_date,
+            purchase_batch__date__lte=end_date,
             is_deleted=False
-        ).values('batch__fish__name').annotate(
+        ).values('purchase_batch__fish__name').annotate(
             total_initial=Sum('initial_weight_kg'),
             total_remaining=Sum('remaining_weight_kg')
-        ).order_by('batch__fish__name')
+        ).order_by('purchase_batch__fish__name')
         
         result = []
         for item in inventory_data:
             sold = (item['total_initial'] or 0) - (item['total_remaining'] or 0)
             result.append({
-                'product': item['batch__fish__name'],
+                'product': item['purchase_batch__fish__name'],
                 'sold_qty': float(sold),
                 'remaining_qty': float(item['total_remaining'] or 0)
             })
@@ -142,8 +143,9 @@ class AnalyticsService:
             company=self.company,
             date__gte=start_date,
             date__lte=end_date,
-            is_deleted=False
-        )
+            is_deleted=False,
+            is_returned=False,
+        ).exclude(status='cancelled')
         
         if product:
             sales_qs = sales_qs.filter(batch__fish__name__icontains=product)
@@ -152,7 +154,10 @@ class AnalyticsService:
             'date',
             'batch__fish__name'
         ).annotate(
-            total_weight=Sum('selling_weight_per_package')
+            total_weight=Sum(
+                F('number_of_packages_sold') * F('selling_weight_per_package'),
+                output_field=DecimalField()
+            )
         ).order_by('date', 'batch__fish__name')
         
         result = []
@@ -194,10 +199,13 @@ class AnalyticsService:
         
         result = []
         for batch in batches[:limit]:
-            # Calculate total revenue from sales
-            sales = Sale.objects.filter(batch=batch, is_deleted=False)
+            # Calculate total revenue from active non-returned sales
+            sales = Sale.objects.filter(
+                batch=batch, is_deleted=False, is_returned=False
+            ).exclude(status='cancelled')
             total_revenue = sum(float(s.total_revenue or 0) for s in sales)
-            total_cost = float(batch.fish_cost or 0) + float(batch.total_expense or 0)
+            # PurchaseBatch.total_expense already equals fish_cost + all overheads
+            total_cost = float(batch.total_expense or 0)
             profit = total_revenue - total_cost
             
             result.append({
@@ -240,15 +248,17 @@ class AnalyticsService:
         
         result = []
         for batch in batches:
-            sales = Sale.objects.filter(batch=batch, is_deleted=False)
+            sales = Sale.objects.filter(
+                batch=batch, is_deleted=False, is_returned=False
+            ).exclude(status='cancelled')
             total_revenue = sum(float(s.total_revenue or 0) for s in sales)
-            total_cost = float(batch.fish_cost or 0) + float(batch.total_expense or 0)
+            total_cost = float(batch.total_expense or 0)
             
             if total_revenue < total_cost:
                 loss = total_cost - total_revenue
                 # Determine reason
                 remaining = Inventory.objects.filter(
-                    batch=batch,
+                    purchase_batch=batch,
                     is_deleted=False
                 ).aggregate(total=Sum('remaining_weight_kg'))['total'] or 0
                 
@@ -278,33 +288,42 @@ class AnalyticsService:
         if not start_date:
             start_date = end_date - timedelta(days=30)
         
-        sales = Sale.objects.filter(
+        payments = Payment.objects.filter(
             company=self.company,
             date__gte=start_date,
             date__lte=end_date,
-            is_deleted=False
-        ).aggregate(
+            payment_type__in=['sale', 'credit'],
+            is_deleted=False,
+        ).exclude(status__in=['cancelled', 'reversed']).aggregate(
             cash=Sum(
                 Case(
-                    When(payment_status='paid', then=F('amount_received')),
+                    When(payment_mode='cash', then=F('amount')),
                     default=Value(0),
                     output_field=DecimalField()
                 )
             ),
             upi=Sum(
                 Case(
-                    When(payment_status='paid', then=F('amount_received')),
+                    When(payment_mode='upi', then=F('amount')),
                     default=Value(0),
                     output_field=DecimalField()
                 )
             ),
-            credit=Sum('pending_amount')
         )
-        
+        credit_total = Sale.objects.filter(
+            company=self.company,
+            date__gte=start_date,
+            date__lte=end_date,
+            is_deleted=False,
+            is_returned=False,
+        ).exclude(status='cancelled').aggregate(
+            credit=Sum('pending_amount')
+        )['credit'] or 0
+
         return {
-            'cash': float(sales['cash'] or 0),
-            'upi': float(sales['upi'] or 0),
-            'credit': float(sales['credit'] or 0)
+            'cash': float(payments['cash'] or 0),
+            'upi': float(payments['upi'] or 0),
+            'credit': float(credit_total or 0)
         }
     
     # ========== 7. PRICE TREND ANALYSIS ==========
@@ -376,8 +395,9 @@ class AnalyticsService:
             company=self.company,
             date__gte=start_date,
             date__lte=end_date,
-            is_deleted=False
-        )
+            is_deleted=False,
+            is_returned=False,
+        ).exclude(status='cancelled')
         
         if period == 'daily':
             group_data = sales.annotate(
@@ -392,8 +412,8 @@ class AnalyticsService:
             ).order_by('period')
         
         elif period == 'weekly':
-            group_data = sales.extra(
-                select={'week': 'DATE_TRUNC(\'week\', date)'}
+            group_data = sales.annotate(
+                week=TruncWeek('date')
             ).values('week').annotate(
                 total_profit=Sum(Case(
                     When(profit__gt=0, then=F('profit')),
@@ -404,8 +424,8 @@ class AnalyticsService:
             ).order_by('week')
         
         else:  # monthly
-            group_data = sales.extra(
-                select={'month': 'DATE_TRUNC(\'month\', date)'}
+            group_data = sales.annotate(
+                month=TruncMonth('date')
             ).values('month').annotate(
                 total_profit=Sum(Case(
                     When(profit__gt=0, then=F('profit')),
@@ -507,15 +527,18 @@ class AnalyticsService:
             company=self.company,
             date__gte=start_date,
             date__lte=end_date,
-            is_deleted=False
-        ).aggregate(
+            is_deleted=False,
+            is_returned=False,
+        ).exclude(status='cancelled').aggregate(
             total_profit=Sum(Case(
                 When(profit__gt=0, then=F('profit')),
-                default=Value(0)
+                default=Value(0),
+                output_field=DecimalField(),
             )),
             total_loss=Sum(Case(
                 When(profit__lt=0, then=F('profit') * -1),
-                default=Value(0)
+                default=Value(0),
+                output_field=DecimalField(),
             )),
             total_revenue=Sum('total_revenue'),
             transaction_count=Count('id')

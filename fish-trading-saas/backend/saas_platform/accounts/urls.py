@@ -23,9 +23,21 @@ from .views import (
     ChangePasswordView,
 )
 from .views.multi_identifier_auth import MultiIdentifierLoginView, SimpleRegistrationView
-from .views_google import GoogleLogin
+from .views_google import (
+    GoogleCallbackView,
+    GoogleExchangeView,
+    GoogleLinkAccountView,
+    GoogleLogin,
+    GoogleSelectTenantView,
+)
 
 from .views_invite import InvitePlatformStaffView, AcceptPlatformInviteView
+from .views_tenant_lifecycle import (
+    AcceptTenantInviteView,
+    TenantStaffInviteView,
+    TenantUserSessionRevokeView,
+    TransferOwnershipView,
+)
 
 urlpatterns = [
     # NEW MULTI-IDENTIFIER LOGIN/REGISTRATION (RECOMMENDED)
@@ -48,9 +60,17 @@ urlpatterns = [
     path("auth/change-password/", ChangePasswordView.as_view(), name="change-password"),
     path("auth/users/", UserListView.as_view(), name="user-list"),
     path("auth/tenant-users/", TenantUserManagementView.as_view(), name="tenant-user-management"),
+    path("auth/tenant-users/revoke-sessions/", TenantUserSessionRevokeView.as_view(), name="tenant-user-revoke-sessions"),
+    path("auth/tenant-invites/", TenantStaffInviteView.as_view(), name="tenant-staff-invites"),
+    path("auth/tenant-invites/accept/", AcceptTenantInviteView.as_view(), name="tenant-invite-accept"),
+    path("auth/transfer-ownership/", TransferOwnershipView.as_view(), name="transfer-ownership"),
     path("impersonate/", ImpersonationAPIView.as_view(), name="impersonation"),
     path("platform/login/", PlatformLoginAPIView.as_view(), name="platform-login-api"),
     path("auth/google/", GoogleLogin.as_view(), name="google-login"),
+    path("auth/google/callback/", GoogleCallbackView.as_view(), name="google-callback"),
+    path("auth/google/exchange/", GoogleExchangeView.as_view(), name="google-exchange"),
+    path("auth/google/select-tenant/", GoogleSelectTenantView.as_view(), name="google-select-tenant"),
+    path("auth/google/link/", GoogleLinkAccountView.as_view(), name="google-link-account"),
     path("auth/platform-login/", PlatformLoginView.as_view(), name="platform-login-api-legacy"),
     path("login/<str:tenant_slug>/", TenantLoginView.as_view(), name="tenant-login-api"),
     path("register/<str:tenant_slug>/", TenantRegisterView.as_view(), name="tenant-register-api"),

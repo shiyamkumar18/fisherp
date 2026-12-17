@@ -1,6 +1,7 @@
 import React from "react";
 import Card from "../../../components/ui/card";
 import ExportButton from "../../../components/ui/ExportButton";
+import { formatINR } from "@/utils/currency";
 
 export default function SalesReport({ data = [], exportUrl }) {
   return (
@@ -26,7 +27,7 @@ export default function SalesReport({ data = [], exportUrl }) {
               data.map((d) => (
                 <tr key={d.date} className="border-t">
                   <td className="p-3">{d.date}</td>
-                  <td className="p-3">₹{d.total}</td>
+                  <td className="p-3">{formatINR(d.total)}</td>
                 </tr>
               ))
             )}

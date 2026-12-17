@@ -2,105 +2,58 @@ from rest_framework import permissions
 from django.utils import timezone
 
 
-def check_module_permission(user, module, action):
+def check_module_permission(user, module, action, request=None):
     """
-    Unified role & matrix permission checker.
-    Mirrors the frontend usePermission hook.
+    Unified three-layer role & module permission checker.
 
     Check order:
-      1. Unauthenticated → deny
-      2. Platform super admin (is_platform_user) → allow all
-      3. Tenant Admin flag → allow all within tenant
-      4. Granular JSON override on user (per-field customisation by tenant admin)
-      5. DB-driven RBAC matrix via permissions app (Role → RolePermission)
-      6. Legacy hardcoded fallback (safety net)
+      1. Unauthenticated / inactive / suspended -> deny
+      2. Platform user -> allow ONLY during verified server-side impersonation
+      3. Centralized Registry Layer A (Role) + Layer B (Permission Groups,
+         OrganizationRole template, DB RolePermission, granular_permissions)
     """
-    if not user or not user.is_authenticated:
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if not getattr(user, 'is_active', True) or getattr(user, 'is_suspended', False):
         return False
 
-    # System-level admins bypass all checks
-    if getattr(user, 'is_platform_user', False):
-        return True
+    # Platform users NEVER bypass tenant module checks unless inside an active impersonation session.
+    if getattr(user, 'is_platform_user', False) or getattr(user, 'is_superuser', False):
+        if getattr(user, '_impersonating', False):
+            return True
+        if request is not None:
+            from .platform import is_impersonating
+            return bool(is_impersonating(request, user=user))
+        return False
 
-    # Tenant admins have broad access (accounting/financials still checked below)
-    if getattr(user, 'is_tenant_admin', False):
-        return True
+    from saas_platform.permissions.registry import (
+        get_tenant_module_matrix,
+        normalize_action,
+        normalize_module,
+    )
 
-    # 1. Granular JSON override stored on the user
-    if hasattr(user, 'granular_permissions') and isinstance(user.granular_permissions, dict):
-        module_perms = user.granular_permissions.get(module)
-        if isinstance(module_perms, dict) and action in module_perms:
-            return bool(module_perms[action])
+    mod = normalize_module(module)
+    act = normalize_action(action)
 
-    # 2. DB-driven RBAC matrix (permissions app)
-    # tenant_role is the FK added in 0002_add_tenant_role migration
+    if mod == 'platform_administration':
+        return False
+
+    # Check DB-driven legacy TenantRole if explicitly attached on user
     tenant_role = getattr(user, 'tenant_role', None)
     if tenant_role is not None:
         from saas_platform.permissions.models import RolePermission
-        role = getattr(tenant_role, 'role', tenant_role)
-        return RolePermission.objects.filter(
-            role=role,
-            permission__module=module,
-            permission__action=action,
+        role_obj = getattr(tenant_role, 'role', tenant_role)
+        # Try both canonical module and raw module for compatibility
+        if RolePermission.objects.filter(
+            role=role_obj,
+            permission__module__in={mod, module},
+            permission__action__in={act, action},
             allowed=True,
-        ).exists()
+        ).exists():
+            return True
 
-    # 3. Legacy fallback based on old role string field
-    role = getattr(user, 'role', 'guest')
-    if role == 'viewer':
-        return action == 'view'
-
-    legacy_defaults = {
-        'sales': {
-            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader', 'accountant'],
-            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
-            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
-            'delete': ['tenant_admin'],
-        },
-        'purchases': {
-            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store', 'accountant'],
-            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store'],
-            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store'],
-            'delete': ['tenant_admin'],
-        },
-        'inventory': {
-            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'inventory_manager', 'store', 'trader', 'accountant'],
-            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'inventory_manager', 'store'],
-            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'inventory_manager', 'store'],
-            'delete': ['tenant_admin'],
-        },
-        'customers': {
-            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader', 'accountant'],
-            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
-            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'sales_staff', 'trader'],
-            'delete': ['tenant_admin'],
-        },
-        'suppliers': {
-            'view': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store', 'accountant'],
-            'edit': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store'],
-            'create': ['tenant_admin', 'branch_manager', 'supervisor', 'purchase_manager', 'store'],
-            'delete': ['tenant_admin'],
-        },
-        'payments': {
-            'view': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant', 'trader', 'store'],
-            'edit': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
-            'create': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
-            'delete': ['tenant_admin'],
-        },
-        'financials': {
-            'view': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
-            'edit': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
-            'create': ['tenant_admin', 'branch_manager', 'finance_manager', 'accountant'],
-            'delete': ['tenant_admin'],
-        },
-        'settings': {
-            'view': ['tenant_admin'],
-            'edit': ['tenant_admin'],
-            'create': ['tenant_admin'],
-            'delete': ['tenant_admin'],
-        },
-    }
-    return role in legacy_defaults.get(module, {}).get(action, [])
+    matrix = get_tenant_module_matrix(user)
+    return bool(matrix.get(mod, {}).get(act, False))
 
 
 def check_role_permission(user, required_role):
@@ -139,25 +92,39 @@ def check_feature_access(user, feature_name):
 
 def get_role_display_name(role):
     """Get human-readable role name."""
-    role_names = {
-        'platform_operator': 'Platform Operator',
-        'platform_support': 'Platform Support',
-        'tenant_admin': 'Tenant Admin',
-        'accountant': 'Accountant',
-        'trader': 'Trader',
-        'store': 'Store / Inventory',
-    }
-    return role_names.get(role, 'Unknown')
+    from saas_platform.permissions.registry import (
+        LEGACY_PLATFORM_ROLE_MAP,
+        LEGACY_TENANT_ROLE_MAP,
+        STANDARD_PLATFORM_ROLES,
+        STANDARD_TENANT_ROLES,
+    )
+
+    if role in STANDARD_PLATFORM_ROLES:
+        return STANDARD_PLATFORM_ROLES[role]["label"]
+    if role in STANDARD_TENANT_ROLES:
+        return STANDARD_TENANT_ROLES[role]["label"]
+    if role in LEGACY_PLATFORM_ROLE_MAP:
+        return STANDARD_PLATFORM_ROLES[LEGACY_PLATFORM_ROLE_MAP[role][0]]["label"]
+    if role in LEGACY_TENANT_ROLE_MAP:
+        return STANDARD_TENANT_ROLES[LEGACY_TENANT_ROLE_MAP[role][0]]["label"]
+    return "Unknown"
 
 
 def get_role_description(role):
     """Get detailed role description."""
-    descriptions = {
-        'platform_operator': 'Manages SaaS platform, tenants, and subscriptions. Cannot view business data directly.',
-        'platform_support': 'Supports tenant troubleshooting and issue resolution with limited rights.',
-        'tenant_admin': 'Full business control within tenant. Can manage users and view all data.',
-        'accountant': 'Financial authority. Can view and edit all financial records.',
-        'trader': 'Sales operations. Can create sales and manage buyers.',
-        'store': 'Purchase & Inventory. Can manage purchases and stock.',
-    }
-    return descriptions.get(role, '')
+    from saas_platform.permissions.registry import (
+        LEGACY_PLATFORM_ROLE_MAP,
+        LEGACY_TENANT_ROLE_MAP,
+        STANDARD_PLATFORM_ROLES,
+        STANDARD_TENANT_ROLES,
+    )
+
+    if role in STANDARD_PLATFORM_ROLES:
+        return STANDARD_PLATFORM_ROLES[role]["description"]
+    if role in STANDARD_TENANT_ROLES:
+        return STANDARD_TENANT_ROLES[role]["description"]
+    if role in LEGACY_PLATFORM_ROLE_MAP:
+        return STANDARD_PLATFORM_ROLES[LEGACY_PLATFORM_ROLE_MAP[role][0]]["description"]
+    if role in LEGACY_TENANT_ROLE_MAP:
+        return STANDARD_TENANT_ROLES[LEGACY_TENANT_ROLE_MAP[role][0]]["description"]
+    return ""

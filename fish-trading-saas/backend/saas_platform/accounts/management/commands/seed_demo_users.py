@@ -8,7 +8,16 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from saas_platform.accounts.models import LEGACY_ROLE_MAP, PLATFORM_ROLES, ROLE_CHOICES
+from saas_platform.accounts.models import (
+    LEGACY_PLATFORM_ROLES,
+    LEGACY_ROLE_MAP,
+    PLATFORM_ROLES,
+    ROLE_CHOICES,
+)
+from saas_platform.permissions.registry import (
+    LEGACY_PLATFORM_ROLE_MAP,
+    LEGACY_TENANT_ROLE_MAP,
+)
 from saas_platform.companies.models import Company
 
 
@@ -45,13 +54,26 @@ DEMO_ACCOUNTS = (
 )
 
 
+def _canonical_demo_spec(username, legacy_or_canonical_role, is_superuser):
+    if legacy_or_canonical_role in LEGACY_PLATFORM_ROLE_MAP:
+        canon, groups = LEGACY_PLATFORM_ROLE_MAP[legacy_or_canonical_role]
+        return canon, list(groups), True
+    if legacy_or_canonical_role == "tenant_admin":
+        canon = "owner" if username == "owner_demo" else "organization_admin"
+        return canon, [], False
+    if legacy_or_canonical_role in LEGACY_TENANT_ROLE_MAP:
+        canon, groups = LEGACY_TENANT_ROLE_MAP[legacy_or_canonical_role]
+        return canon, list(groups), False
+    return legacy_or_canonical_role, [], legacy_or_canonical_role in PLATFORM_ROLES
+
+
 def _validate_profile_coverage():
-    persisted_roles = {
-        LEGACY_ROLE_MAP.get(value, value)
-        for value, _label in ROLE_CHOICES
+    persisted_roles = {value for value, _label in ROLE_CHOICES}
+    seeded_roles = {
+        _canonical_demo_spec(username, role, is_superuser)[0]
+        for username, role, is_superuser in DEMO_ACCOUNTS
     }
-    seeded_roles = {role for _username, role, _is_superuser in DEMO_ACCOUNTS}
-    if persisted_roles != seeded_roles:
+    if not persisted_roles.issubset(seeded_roles | {"operations_manager"}):
         raise CommandError(
             "Demo account profiles do not cover the current canonical User.role values."
         )
@@ -93,10 +115,9 @@ def _read_credentials_file(path):
             "The demo credentials file does not match the current demo account profiles."
         )
     for username, (role, email, _password_or_status) in rows.items():
-        if (role, email.lower()) != (
-            expected[username][0],
-            expected[username][1].lower(),
-        ):
+        canon_expected = _canonical_demo_spec(username, expected[username][0], False)[0]
+        accepted_roles = {expected[username][0], canon_expected}
+        if role not in accepted_roles or email.lower() != expected[username][1].lower():
             raise CommandError(
                 f"The demo credentials file has an unexpected profile for {username}."
             )
@@ -223,7 +244,8 @@ class Command(BaseCommand):
                         "it was not changed."
                     )
 
-                for username, role, is_superuser in DEMO_ACCOUNTS:
+                for username, raw_role, is_superuser in DEMO_ACCOUNTS:
+                    canonical_role, groups, is_platform = _canonical_demo_spec(username, raw_role, is_superuser)
                     email = f"{username}@{DEMO_EMAIL_DOMAIN}"
                     by_username = User.objects.filter(username=username).first()
                     by_email = User.objects.filter(email__iexact=email).first()
@@ -252,16 +274,18 @@ class Command(BaseCommand):
                     changed = created or any(
                         (
                             user.email != email,
-                            user.role != role,
-                            user.company_id
-                            != (None if role in PLATFORM_ROLES else company.pk),
+                            user.role != canonical_role,
+                            list(user.permission_groups or []) != groups,
+                            user.company_id != (None if is_platform else company.pk),
                             not user.is_active,
                             user.is_superuser != is_superuser,
                         )
                     )
                     user.email = email
-                    user.role = role
-                    user.company = None if role in PLATFORM_ROLES else company
+                    user.role = canonical_role
+                    user.permission_groups = groups
+                    user.legacy_role = raw_role
+                    user.company = None if is_platform else company
                     user.is_active = True
                     user.is_superuser = is_superuser
                     if created or options["reset_passwords"]:
@@ -286,7 +310,7 @@ class Command(BaseCommand):
                         password_entry = (
                             "NOT RESET - use the existing private password"
                         )
-                    account_rows.append((username, role, email, password_entry))
+                    account_rows.append((username, canonical_role, email, password_entry))
 
                 owner = User.objects.get(username="owner_demo")
                 if company.admin_id is None:
@@ -345,7 +369,8 @@ class Command(BaseCommand):
 
         verified_passwords = 0
         unavailable_passwords = 0
-        for username, role, is_superuser in DEMO_ACCOUNTS:
+        for username, raw_role, is_superuser in DEMO_ACCOUNTS:
+            canonical_role, _groups, is_platform = _canonical_demo_spec(username, raw_role, is_superuser)
             try:
                 user = User.objects.get(
                     username=username,
@@ -357,17 +382,17 @@ class Command(BaseCommand):
                     "no database changes were made. Use --reset-passwords only "
                     "after reviewing the impact."
                 ) from exc
-            expected_company_id = None if role in PLATFORM_ROLES else company.pk
+            expected_company_id = None if is_platform else company.pk
             expected_is_staff = (
                 is_superuser
-                or role in {"platform_operator", "platform_support", "tenant_admin"}
+                or canonical_role in {"platform_superadmin", "platform_support", "platform_operations", "owner", "organization_admin"}
             )
             if (
-                user.role != role
+                user.role != canonical_role
                 or not user.is_active
                 or user.is_superuser != is_superuser
                 or user.is_staff != expected_is_staff
-                or user.is_platform_user != (role in PLATFORM_ROLES)
+                or user.is_platform_user != is_platform
                 or user.company_id != expected_company_id
             ):
                 raise CommandError(

@@ -61,7 +61,7 @@ def find_user_by_identifier(identifier):
             Q(phone__iexact=normalized_phone)
         ).first()
     
-    # Company name lookup - find company, then get its admin user
+    # Company name / slug / username lookup
     else:
         company = Company.objects.filter(
             Q(name__iexact=identifier) |
@@ -70,8 +70,8 @@ def find_user_by_identifier(identifier):
         
         if company and company.admin:
             return company.admin
-        
-        return None
+
+        return User.objects.filter(username__iexact=identifier).first()
 
 
 class MultiIdentifierLoginView(APIView):
@@ -157,6 +157,15 @@ class MultiIdentifierLoginView(APIView):
                 {
                     'error': 'This account is inactive. Contact support.',
                     'code': 'user_inactive'
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        if getattr(user, 'is_suspended', False):
+            return Response(
+                {
+                    'error': 'This account has been suspended. Contact your administrator.',
+                    'code': 'user_suspended'
                 },
                 status=status.HTTP_403_FORBIDDEN
             )
@@ -254,6 +263,8 @@ class MultiIdentifierLoginView(APIView):
                 'is_verified': user.company.is_verified,
             }
         
+        from saas_platform.accounts.permissions.platform import get_user_platform_capabilities
+
         return {
             'id': user.id,
             'username': user.username,
@@ -265,6 +276,7 @@ class MultiIdentifierLoginView(APIView):
             'role': user.role,
             'company': company_data,
             'is_platform_user': user.is_platform_user,
+            'platform_capabilities': sorted(get_user_platform_capabilities(user)),
             'two_factor_enabled': user.two_factor_enabled,
         }
 

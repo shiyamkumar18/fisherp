@@ -4,41 +4,54 @@ import { safeObjectAccess } from "@/utils/security/safeAccess";
 
 export function KPICard({ title, value, label, sub, subIcon: SubIcon, icon: Icon, color, alert }) {
   const colorMap = {
-    emerald: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
-    indigo: "text-indigo-400 bg-indigo-500/10 border-indigo-500/20",
-    amber: "text-amber-400 bg-amber-500/10 border-amber-500/20",
-    purple: "text-purple-400 bg-purple-500/10 border-purple-500/20",
-    blue: "text-blue-400 bg-blue-500/10 border-blue-500/20",
-    rose: "text-rose-400 bg-rose-500/10 border-rose-500/20",
+    emerald: "text-adminSuccess bg-adminSuccess/15 border-adminSuccess/30",
+    indigo: "text-adminAccentStrong bg-adminAccentSoft border-adminAccent/35",
+    amber: "text-adminWarning bg-adminWarning/15 border-adminWarning/30",
+    purple: "text-adminAccentStrong bg-adminAccentSoft border-adminAccent/35",
+    blue: "text-adminInfo bg-adminInfo/15 border-adminInfo/30",
+    rose: "text-adminDanger bg-adminDanger/15 border-adminDanger/30",
+    gold: "text-adminAccentStrong bg-adminAccentSoft border-adminAccent/35",
   };
-  
+
   const textColorMap = {
-    emerald: "text-emerald-400",
-    indigo: "text-indigo-400",
-    amber: "text-amber-400",
-    purple: "text-purple-400",
-    blue: "text-blue-400",
-    rose: "text-rose-400",
+    emerald: "text-adminSuccess",
+    indigo: "text-adminAccentStrong",
+    amber: "text-adminWarning",
+    purple: "text-adminAccentStrong",
+    blue: "text-adminInfo",
+    rose: "text-adminDanger",
+    gold: "text-adminAccentStrong",
   };
-  
-  const safeColorClass = safeObjectAccess(colorMap, color, "text-slate-400 bg-slate-500/10 border-slate-500/20");
-  const textColor = safeObjectAccess(textColorMap, color, "text-slate-400");
+
+  const safeColorClass = safeObjectAccess(colorMap, color, "text-adminMuted bg-adminElevated border-adminBorder");
+  const textColor = safeObjectAccess(textColorMap, color, "text-adminText");
 
   return (
-    <div className={clsx("bg-white/[0.02] border border-white/5 rounded-2xl p-5 flex flex-col justify-between relative overflow-hidden group", alert && "border-rose-500/30")}>
-      {alert && <div className="absolute top-0 right-0 w-12 h-12 bg-rose-500/10 rounded-bl-full border-b border-l border-rose-500/10 -mr-2 -mt-2"></div>}
-      <div className="flex items-center justify-between mb-4 z-10">
-        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">{title}</h3>
-        <div className={clsx("p-1.5 rounded-lg flex items-center justify-center border", safeColorClass)}>
-          <Icon size={14} />
-        </div>
+    <div
+      className={clsx(
+        "rounded-xl border border-adminBorder bg-adminCard p-4 sm:p-5 flex flex-col justify-between relative overflow-hidden shadow-sm transition-colors hover:border-adminAccent/40 min-w-0",
+        alert && "border-adminDanger/50"
+      )}
+    >
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h3 className="text-[11px] font-bold text-adminMuted uppercase tracking-wider truncate">{title}</h3>
+        {Icon && (
+          <div className={clsx("p-1.5 rounded-lg flex items-center justify-center border shrink-0", safeColorClass)}>
+            <Icon size={14} />
+          </div>
+        )}
       </div>
-      <div className="z-10 mt-auto">
-        <div className="text-[10px] text-slate-500 uppercase font-bold mb-0.5">{label}</div>
-        <p className={clsx("text-2xl font-black mb-2", textColor)}>{value ?? '--'}</p>
-        <div className="flex items-center gap-1.5 text-xs text-slate-400 pt-3 border-t border-white/5 mt-3">
-          <SubIcon size={12} className="text-slate-500" /> {sub}
-        </div>
+      <div className="mt-auto min-w-0">
+        {label && <div className="text-[10px] text-adminMuted uppercase font-semibold mb-0.5 truncate">{label}</div>}
+        <p className={clsx("text-2xl font-extrabold tracking-tight tabular-nums truncate", textColor)}>
+          {value ?? "—"}
+        </p>
+        {sub && (
+          <div className="flex items-center gap-1.5 text-[11px] text-adminMuted pt-2.5 border-t border-adminBorder mt-2.5 truncate">
+            {SubIcon && <SubIcon size={12} className="text-adminMuted shrink-0" />}
+            <span className="truncate">{sub}</span>
+          </div>
+        )}
       </div>
     </div>
   );

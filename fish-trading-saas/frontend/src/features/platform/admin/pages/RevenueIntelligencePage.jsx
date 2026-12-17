@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { api } from "@/services/core/apiClient";
-import { Activity } from "lucide-react";
+import { Activity, AlertTriangle, RefreshCw } from "lucide-react";
 import { useToast } from "@/components/shared/toast-provider";
+import { useAuthStore } from "@/store/authStore";
+import { PLATFORM_CAPABILITIES as C, hasPlatformCapability } from "../config/platformRbac";
 
-// Import Modular Subcomponents
 import { RevenueFilters } from "../components/revenue/RevenueFilters";
 import { RevenueKpiCards } from "../components/revenue/RevenueKpiCards";
 import { RevenueCharts } from "../components/revenue/RevenueCharts";
@@ -21,6 +22,9 @@ export default function RevenueIntelligencePage() {
   const [tenantRevenue, setTenantRevenue] = useState([]);
   const [churnRisk, setChurnRisk] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastRefreshed, setLastRefreshed] = useState(null);
+  const [apiError, setApiError] = useState("");
 
   // Filters State
   const [planTier, setPlanTier] = useState("");
@@ -32,37 +36,79 @@ export default function RevenueIntelligencePage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const { push: toast } = useToast();
+  const { user } = useAuthStore();
 
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      const [revRes, failedRes, tenantRes, churnRes] = await Promise.all([
-        api.get("/platform/enterprise/revenue/"),
-        api.get("/platform/enterprise/billing/failed/"),
-        api.get("/platform/enterprise/revenue/tenants/"),
-        api.get("/platform/enterprise/churn/prediction/")
-      ]);
-      setData(revRes.data);
-      setFailedBilling(failedRes.data.results || []);
-      setTenantRevenue(tenantRes.data.results || []);
-      setChurnRisk(churnRes.data.results || []);
-    } catch (error) {
-      toast({ message: "Failed to sync finance analytics", variant: "error" });
-    } finally {
-      setLoading(false);
-    }
-  };
+  const canViewFinance = hasPlatformCapability(user, C.FINANCE_READ);
+  const canViewBilling = hasPlatformCapability(user, [C.BILLING_READ, C.BILLING_WRITE]);
+  const canViewChurn = hasPlatformCapability(user, [C.FINANCE_READ, C.CUSTOMER_SUCCESS_READ]);
+
+  const loadData = useCallback(
+    async ({ silent = false } = {}) => {
+      if (silent) setRefreshing(true);
+      else setLoading(true);
+      setApiError("");
+
+      try {
+        const [revRes, failedRes, tenantRes, churnRes] = await Promise.allSettled([
+          canViewFinance ? api.get("/platform/enterprise/revenue/") : Promise.resolve({ skipped: true }),
+          canViewBilling ? api.get("/platform/enterprise/billing/failed/") : Promise.resolve({ skipped: true }),
+          canViewFinance ? api.get("/platform/enterprise/revenue/tenants/") : Promise.resolve({ skipped: true }),
+          canViewChurn ? api.get("/platform/enterprise/churn/prediction/") : Promise.resolve({ skipped: true }),
+        ]);
+
+        let succeeded = 0;
+        let attempted = 0;
+
+        if (canViewFinance) {
+          attempted += 2;
+          if (revRes.status === "fulfilled" && !revRes.value?.skipped) {
+            setData(revRes.value.data);
+            succeeded += 1;
+          }
+          if (tenantRes.status === "fulfilled" && !tenantRes.value?.skipped) {
+            setTenantRevenue(tenantRes.value.data?.results || []);
+            succeeded += 1;
+          }
+        }
+        if (canViewBilling) {
+          attempted += 1;
+          if (failedRes.status === "fulfilled" && !failedRes.value?.skipped) {
+            setFailedBilling(failedRes.value.data?.results || []);
+            succeeded += 1;
+          }
+        }
+        if (canViewChurn) {
+          attempted += 1;
+          if (churnRes.status === "fulfilled" && !churnRes.value?.skipped) {
+            setChurnRisk(churnRes.value.data?.results || []);
+            succeeded += 1;
+          }
+        }
+
+        setLastRefreshed(Date.now());
+        if (attempted > 0 && succeeded === 0) {
+          const msg = "Unable to synchronize financial telemetry from the backend.";
+          setApiError(msg);
+          toast({ message: msg, variant: "error" });
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [canViewFinance, canViewBilling, canViewChurn, toast]
+  );
 
   useEffect(() => {
-    loadData();
-  }, []);
+    loadData({ silent: false });
+  }, [loadData]);
 
   // Action Handlers
   const handleRetryPayment = async (subId) => {
     try {
-      await api.post(`/platform/enterprise/billing/failed/`, { action: 'retry', subscription_id: subId });
-      toast({ message: "Failed-payment status cleared. No charge was initiated." });
-      loadData();
+      await api.post(`/platform/enterprise/billing/failed/`, { action: "retry", subscription_id: subId });
+      toast({ message: "Failed-payment status cleared cleanly." });
+      loadData({ silent: true });
     } catch {
       toast({ message: "Retry operation failed", variant: "error" });
     }
@@ -70,24 +116,31 @@ export default function RevenueIntelligencePage() {
 
   const handleSendReminder = async (subId, tenantName, tenantId) => {
     try {
-      await api.post('/platform/notifications/broadcast/', {
+      await api.post("/platform/notifications/broadcasts/", {
         title: "Billing Alert: Action Required",
-        message: `Outstanding payment retry is scheduled for subscription reference: ${subId} (Tenant: ${tenantName}). Please check your billing information.`,
+        message: `Outstanding payment notice for subscription ${subId} (Tenant: ${tenantName}). Please review your billing details.`,
         priority: "high",
         alert_type: "billing",
-        audience: tenantId ? `tenant_${tenantId}` : "all"
+        audience: tenantId ? `tenant_${tenantId}` : "all",
       });
-      toast({ message: `Tenant notification sent to ${tenantName}`, variant: "success" });
+      toast({ message: `Billing reminder sent to ${tenantName}`, variant: "success" });
     } catch {
-      toast({ message: "Failed to dispatch dunning reminder notice", variant: "error" });
+      toast({ message: "Failed to dispatch billing reminder", variant: "error" });
     }
   };
 
-  const handleSuspendSubscription = async (subId, tenantName) => {
+  const handleSuspendSubscription = async (subId, tenantName, tenantId) => {
     try {
-      await api.post('/platform/subscriptions/', { subscription_id: subId, action: 'suspend' });
-      toast({ message: `Subscription suspended for ${tenantName}. Access revoked.`, variant: "info" });
-      loadData();
+      if (tenantId) {
+        await api.post(`/platform/tenants/${tenantId}/suspend/`, {
+          action: "suspend",
+          reason: `Suspended from Finance Command Center (sub ${subId})`,
+        });
+      } else {
+        await api.post(`/platform/advanced-subscriptions/${subId}/suspend/`);
+      }
+      toast({ message: `Subscription suspended for ${tenantName}.`, variant: "info" });
+      loadData({ silent: true });
     } catch {
       toast({ message: "Failed to suspend subscription", variant: "error" });
     }
@@ -99,94 +152,24 @@ export default function RevenueIntelligencePage() {
       return;
     }
     try {
-      await api.post('/support/tickets/', {
+      await api.post("/support/tickets/", {
         subject: `Billing Audit: Failed collections for ${tenantName}`,
-        description: `Automated finance mitigation support ticket created due to recurring dunning card failures on subscription reference: ${subId}.`,
-        priority: 'high',
-        severity: 'high',
-        category: 'billing',
-        tenant_id: parseInt(tenantId, 10)
+        description: `Finance mitigation ticket created for subscription reference: ${subId}.`,
+        priority: "high",
+        severity: "high",
+        category: "billing",
+        tenant_id: parseInt(tenantId, 10),
       });
-      toast({ message: `Mitigation support ticket created for ${tenantName}. Assigned to Billing.`, variant: "success" });
+      toast({ message: `Mitigation support ticket created for ${tenantName}.`, variant: "success" });
     } catch {
       toast({ message: "Failed to create mitigation ticket", variant: "error" });
     }
   };
 
-  const handleLedgerAction = async (actionType, tenantName, tenantId, subId) => {
-    if (actionType === 'billing') {
-      handleSelectTenant(tenantId, tenantName);
-    } else if (actionType === 'suspend') {
-      if (subId) {
-        await handleSuspendSubscription(subId, tenantName);
-      } else {
-        toast({ message: "No active subscription reference found to suspend", variant: "warning" });
-      }
-    } else if (actionType === 'ticket') {
-      await handleCreateFinanceTicket(subId || 'N/A', tenantName, tenantId);
-    }
-  };
-
-  const handleRecoveryAction = async (actionKey, subId, tenantName, tenantId) => {
-    if (actionKey === 'manual_retry') {
-      await handleRetryPayment(subId);
-    } else if (actionKey === 'email_reminder' || actionKey === 'sms_reminder') {
-      await handleSendReminder(subId, tenantName, tenantId);
-    } else if (actionKey === 'blacklist') {
-      try {
-        await api.post('/platform/subscriptions/', { subscription_id: subId, action: 'suspend' });
-        toast({ message: `Risk mitigation: blacklist and suspend executed for ${tenantName}`, variant: "info" });
-        loadData();
-      } catch {
-        toast({ message: "Failed to blacklist tenant", variant: "error" });
-      }
-    } else if (actionKey === 'mark_resolved') {
-      try {
-        await api.post(`/platform/enterprise/billing/failed/`, { action: 'retry', subscription_id: subId });
-        toast({ message: `Dunning Recovery logs resolved for ${tenantName}`, variant: "success" });
-        loadData();
-      } catch {
-        toast({ message: "Failed to resolve logs", variant: "error" });
-      }
-    } else {
-      toast({ message: `Recovery action "${actionKey}" is not supported by the backend.`, variant: "warning" });
-    }
-  };
-
-  const handleRetentionAction = async (actionKey, tenantName, tenantId) => {
-    try {
-      if (actionKey === 'notify') {
-        await api.post('/platform/notifications/broadcast/', {
-          title: "Subscription follow-up",
-          message: "Please review your subscription renewal and payment settings.",
-          priority: "medium",
-          alert_type: "billing",
-          audience: `tenant_${tenantId}`
-        });
-        toast({ message: `Subscription follow-up notification sent to ${tenantName}`, variant: "success" });
-      } else if (actionKey === 'contact') {
-        if (!tenantId) {
-          toast({ message: "Cannot create a support ticket without a tenant ID.", variant: "error" });
-          return;
-        }
-        await api.post('/support/tickets/', {
-          subject: `Churn Prevention: Outbound Customer Success Contact - ${tenantName}`,
-          description: `Outbound CSM ticket created for churn risk mitigation. Customer is flagged at risk. Please initiate contact call.`,
-          priority: 'medium',
-          severity: 'medium',
-          category: 'technical',
-          tenant_id: parseInt(tenantId, 10)
-        });
-        toast({ message: `Outbound Customer Success ticket created for ${tenantName}`, variant: "success" });
-      }
-    } catch {
-      toast({ message: "Failed to process retention action", variant: "error" });
-    }
-  };
-
   const handleOpenLedger = (tenantIdVal) => {
+    const match = tenantRevenue.find((t) => t.tenant_id === tenantIdVal);
     setSelectedTenantId(tenantIdVal);
-    setSelectedTenantName("Selected Tenant");
+    setSelectedTenantName(match?.tenant_name || "Selected Tenant");
     setDrawerOpen(true);
   };
 
@@ -196,15 +179,74 @@ export default function RevenueIntelligencePage() {
     setDrawerOpen(true);
   };
 
+  const handleLedgerAction = async (actionType, tenantName, tenantId, subId) => {
+    if (actionType === "billing") {
+      handleSelectTenant(tenantId, tenantName);
+    } else if (actionType === "suspend") {
+      if (subId || tenantId) {
+        await handleSuspendSubscription(subId, tenantName, tenantId);
+      } else {
+        toast({ message: "No active subscription reference found to suspend", variant: "warning" });
+      }
+    } else if (actionType === "ticket") {
+      await handleCreateFinanceTicket(subId || "N/A", tenantName, tenantId);
+    }
+  };
+
+  const handleRecoveryAction = async (actionKey, subId, tenantName, tenantId) => {
+    if (actionKey === "manual_retry" || actionKey === "mark_resolved") {
+      await handleRetryPayment(subId);
+    } else if (actionKey === "email_reminder" || actionKey === "sms_reminder") {
+      await handleSendReminder(subId, tenantName, tenantId);
+    } else if (actionKey === "blacklist") {
+      await handleSuspendSubscription(subId, tenantName, tenantId);
+    } else {
+      toast({ message: `Recovery action "${actionKey}" is not supported by the backend.`, variant: "warning" });
+    }
+  };
+
+  const handleRetentionAction = async (actionKey, tenantName, tenantId) => {
+    try {
+      if (actionKey === "notify") {
+        await api.post("/platform/notifications/broadcasts/", {
+          title: "Subscription follow-up",
+          message: "Please review your subscription renewal and payment settings.",
+          priority: "medium",
+          alert_type: "billing",
+          audience: `tenant_${tenantId}`,
+        });
+        toast({ message: `Subscription follow-up sent to ${tenantName}`, variant: "success" });
+      } else if (actionKey === "contact") {
+        if (!tenantId) {
+          toast({ message: "Cannot create a support ticket without a tenant ID.", variant: "error" });
+          return;
+        }
+        await api.post("/support/tickets/", {
+          subject: `Churn Prevention: Outbound Contact - ${tenantName}`,
+          description: "Outbound retention ticket created for at-risk subscription.",
+          priority: "medium",
+          severity: "medium",
+          category: "technical",
+          tenant_id: parseInt(tenantId, 10),
+        });
+        toast({ message: `Retention support ticket created for ${tenantName}`, variant: "success" });
+      }
+    } catch {
+      toast({ message: "Failed to process retention action", variant: "error" });
+    }
+  };
+
   const handleCardAction = (actionId) => {
-    if (actionId === 'breakdown') {
-      document.getElementById('revenue-charts')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (actionId === 'ledger') {
-      document.getElementById('revenue-ledger')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (actionId === 'queue') {
-      document.getElementById('billing-queue')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (actionId === 'churn_analysis') {
-      document.getElementById('churn-prediction')?.scrollIntoView({ behavior: 'smooth' });
+    const targetMap = {
+      breakdown: "revenue-charts",
+      ledger: "revenue-ledger",
+      lifecycle: "subscription-lifecycle",
+      queue: "billing-queue",
+      churn_analysis: "churn-prediction",
+    };
+    const elId = targetMap[actionId];
+    if (elId) {
+      document.getElementById(elId)?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
 
@@ -212,119 +254,199 @@ export default function RevenueIntelligencePage() {
     return (
       <div className="flex-1 flex justify-center items-center h-[70vh]">
         <div className="flex flex-col items-center gap-3">
-          <Activity className="animate-spin text-indigo-500 w-8 h-8" />
-          <span className="text-xs text-slate-500 font-medium">Loading platform finance analytics...</span>
+          <Activity className="animate-spin text-adminAccentStrong w-8 h-8" />
+          <span className="text-xs text-adminMuted font-medium">Loading platform finance analytics...</span>
         </div>
       </div>
     );
   }
 
-  // Frontend local filters
-  const filteredLedger = tenantRevenue.filter(item => {
-    if (planTier && item.tier !== planTier) return false;
+  // Frontend local filters applied to Tenant Revenue Ledger & CSV export
+  const filteredLedger = tenantRevenue.filter((item) => {
+    if (planTier && String(item.tier || "").toLowerCase() !== planTier.toLowerCase()) return false;
+    const mrr = Number(item.mrr) || 0;
     if (revenueRange) {
-      if (revenueRange === 'under_25' && item.mrr >= 25000) return false;
-      if (revenueRange === '25_50' && (item.mrr < 25000 || item.mrr > 50000)) return false;
-      if (revenueRange === 'over_50' && item.mrr <= 50000) return false;
+      if (revenueRange === "under_50" && mrr >= 50) return false;
+      if (revenueRange === "50_150" && (mrr < 50 || mrr > 150)) return false;
+      if (revenueRange === "over_150" && mrr <= 150) return false;
     }
     return true;
   });
 
+  const handleClearFilters = () => {
+    setPlanTier("");
+    setRevenueRange("");
+  };
+
   const handleExport = () => {
     if (!filteredLedger.length) {
-      toast({ message: "There are no tenant revenue rows to export.", variant: "warning" });
+      toast({ message: "No tenant revenue rows match current filters to export.", variant: "warning" });
       return;
     }
-    const columns = [...new Set(filteredLedger.flatMap((item) => Object.keys(item)))];
-    const cell = (value) => {
-      const raw = String(value ?? "");
-      const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
-      return `"${safe.replace(/"/g, '""')}"`;
-    };
-    const csv = [
-      columns.map(cell).join(","),
-      ...filteredLedger.map((item) => columns.map((column) => cell(item[column])).join(",")),
-    ].join("\r\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "tenant-revenue.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-    toast({ message: "Filtered tenant revenue exported as CSV." });
+    try {
+      const exportRows = filteredLedger.map((item) => ({
+        ...item,
+        currency: item.currency || "INR",
+      }));
+      const columns = [...new Set(exportRows.flatMap((item) => Object.keys(item)))];
+      const cell = (value) => {
+        const raw = String(value ?? "");
+        const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+        return `"${safe.replace(/"/g, '""')}"`;
+      };
+      const csv = [
+        columns.map(cell).join(","),
+        ...exportRows.map((item) => columns.map((column) => cell(item[column])).join(",")),
+      ].join("\r\n");
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "tenant-revenue.csv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast({ message: `Exported ${filteredLedger.length} tenant revenue row(s) as CSV.` });
+    } catch {
+      toast({ message: "Failed to generate CSV export.", variant: "error" });
+    }
   };
 
   return (
-    <div className="space-y-6 pb-20 max-w-[1600px] mx-auto custom-scrollbar">
-      
-      {/* Top Filter and Export Bar */}
+    <div className="space-y-6 pb-10 max-w-[1600px] mx-auto">
+      {/* Header & Non-Sticky Filter Bar */}
       <RevenueFilters
         planTier={planTier}
         setPlanTier={setPlanTier}
         revenueRange={revenueRange}
         setRevenueRange={setRevenueRange}
+        tiers={data?.tiers || []}
+        onClearFilters={handleClearFilters}
         onExport={handleExport}
+        onRefresh={() => loadData({ silent: true })}
+        refreshing={refreshing}
+        lastRefreshed={lastRefreshed}
+        filteredCount={filteredLedger.length}
+        totalCount={tenantRevenue.length}
       />
 
-      {/* KPI Cards */}
-      <RevenueKpiCards kpis={data?.executive_kpis} onCardAction={handleCardAction} />
+      {apiError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-adminDanger/35 bg-adminDanger/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-adminDanger"
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle size={15} />
+            <span>{apiError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadData({ silent: false })}
+            className="px-3 py-1.5 rounded-lg bg-adminCard border border-adminBorder text-adminText font-semibold inline-flex items-center gap-1.5 hover:bg-adminElevated cursor-pointer"
+          >
+            <RefreshCw size={12} /> Retry
+          </button>
+        </div>
+      )}
 
-      {/* Charts Grid */}
-      <div id="revenue-charts">
-        <RevenueCharts charts={data?.charts} mrr={data?.executive_kpis?.mrr} />
-      </div>
-
-      {/* Subscription Lifecycle Funnel */}
-      <div id="subscription-lifecycle">
-        <SubscriptionLifecycle
-          lifecycle={data?.subscription_overview}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Actionable Billing Queue */}
-        <div id="billing-queue" className="lg:col-span-2">
-          <BillingQueue
-            failedBilling={failedBilling}
-            onRetryPayment={handleRetryPayment}
-            onSendReminder={handleSendReminder}
-            onSuspendSubscription={handleSuspendSubscription}
-            onCreateFinanceTicket={handleCreateFinanceTicket}
-            onOpenLedger={handleOpenLedger}
-            onSelectTenant={handleSelectTenant}
+      {/* KPI Cards & Charts (Finance Read Roles) */}
+      {canViewFinance && (
+        <>
+          <RevenueKpiCards
+            kpis={data?.executive_kpis}
+            mrrGrowth={data?.charts?.mrr_growth}
+            subscriptionOverview={data?.subscription_overview}
+            onCardAction={handleCardAction}
           />
-        </div>
 
-        {/* AI Churn Prediction */}
-        <div id="churn-prediction">
-          <ChurnPrediction churnRisk={churnRisk} onRetentionAction={handleRetentionAction} />
-        </div>
+          <div id="revenue-charts" className="scroll-mt-4">
+            <RevenueCharts charts={data?.charts} />
+          </div>
 
-      </div>
+          <div id="subscription-lifecycle" className="scroll-mt-4">
+            <SubscriptionLifecycle lifecycle={data?.subscription_overview} />
+          </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Failed Payment Recovery Center */}
-        <div id="failed-payments-recovery" className="lg:col-span-2">
-          <FailedPaymentsRecovery failedBilling={failedBilling} onRecoveryAction={handleRecoveryAction} />
-        </div>
+          {/* Tenant Revenue Ledger (placed above monitoring queues so real ledger rows are immediately accessible) */}
+          <div id="revenue-ledger" className="scroll-mt-4">
+            <RevenueLedger
+              tenantRevenue={filteredLedger}
+              hasActiveFilters={Boolean(planTier || revenueRange)}
+              onSelectTenant={handleSelectTenant}
+              onActionTrigger={handleLedgerAction}
+            />
+          </div>
+        </>
+      )}
 
-        {/* Finance Alert Center */}
-        <div id="finance-alerts">
-          <FinanceAlerts />
-        </div>
+      {/* Billing Queue, Risk Watch & Live Alerts */}
+      {failedBilling.length > 0 ? (
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+            <div id="billing-queue" className="lg:col-span-2 scroll-mt-4">
+              <BillingQueue
+                failedBilling={failedBilling}
+                onRetryPayment={handleRetryPayment}
+                onSendReminder={handleSendReminder}
+                onSuspendSubscription={handleSuspendSubscription}
+                onCreateFinanceTicket={handleCreateFinanceTicket}
+                onOpenLedger={handleOpenLedger}
+                onSelectTenant={handleSelectTenant}
+              />
+            </div>
 
-      </div>
+            <div id="churn-prediction" className="scroll-mt-4">
+              <ChurnPrediction churnRisk={churnRisk} onRetentionAction={handleRetentionAction} />
+            </div>
+          </div>
 
-      {/* Tenant Revenue Ledger Directory */}
-      <div id="revenue-ledger">
-        <RevenueLedger
-          tenantRevenue={filteredLedger}
-          onSelectTenant={handleSelectTenant}
-          onActionTrigger={handleLedgerAction}
-        />
-      </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+            <div id="failed-payments-recovery" className="lg:col-span-2 scroll-mt-4">
+              <FailedPaymentsRecovery failedBilling={failedBilling} onRecoveryAction={handleRecoveryAction} />
+            </div>
+
+            <div id="finance-alerts" className="scroll-mt-4">
+              <FinanceAlerts
+                failedBilling={failedBilling}
+                churnRisk={churnRisk}
+                subscriptionOverview={data?.subscription_overview}
+                onCreateTicket={handleCreateFinanceTicket}
+              />
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
+            <div id="billing-queue" className="scroll-mt-4">
+              <BillingQueue
+                failedBilling={failedBilling}
+                onRetryPayment={handleRetryPayment}
+                onSendReminder={handleSendReminder}
+                onSuspendSubscription={handleSuspendSubscription}
+                onCreateFinanceTicket={handleCreateFinanceTicket}
+                onOpenLedger={handleOpenLedger}
+                onSelectTenant={handleSelectTenant}
+              />
+            </div>
+
+            <div id="churn-prediction" className="scroll-mt-4">
+              <ChurnPrediction churnRisk={churnRisk} onRetentionAction={handleRetentionAction} />
+            </div>
+
+            <div id="finance-alerts" className="scroll-mt-4">
+              <FinanceAlerts
+                failedBilling={failedBilling}
+                churnRisk={churnRisk}
+                subscriptionOverview={data?.subscription_overview}
+                onCreateTicket={handleCreateFinanceTicket}
+              />
+            </div>
+          </div>
+
+          <div id="failed-payments-recovery" className="scroll-mt-4">
+            <FailedPaymentsRecovery failedBilling={failedBilling} onRecoveryAction={handleRecoveryAction} />
+          </div>
+        </>
+      )}
 
       {/* Tenant Financial Side Drawer */}
       <TenantFinanceDrawer
@@ -332,8 +454,8 @@ export default function RevenueIntelligencePage() {
         tenantName={selectedTenantName}
         isOpen={drawerOpen}
         onClose={() => setDrawerOpen(false)}
+        onRefresh={() => loadData({ silent: true })}
       />
-
     </div>
   );
 }

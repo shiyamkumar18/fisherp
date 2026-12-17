@@ -1,6 +1,6 @@
 from django.db import models
-from django.db.models import Sum, Count, F, Q, Min, Avg, Case, When, Value, DecimalField
-from django.db.models.functions import TruncDay, TruncWeek, TruncMonth
+from django.db.models import Sum, Count, F, Q, Min, Avg, Case, When, Value, DecimalField, IntegerField
+from django.db.models.functions import Coalesce, TruncDay, TruncWeek, TruncMonth
 from django.utils import timezone
 from datetime import date, timedelta
 from decimal import Decimal
@@ -37,17 +37,48 @@ class DashboardManager:
     """
     
     @staticmethod
-    def _get_tenant_filter(user):
-        """Get tenant filter based on user - returns Q object"""
+    def _get_tenant_filter(user, model=None):
+        """Get tenant and optional branch filter based on user - returns Q object."""
+        if not user or not getattr(user, 'is_authenticated', False):
+            return Q(pk__isnull=True)
+        if getattr(user, '_impersonating', False) and getattr(user, 'company', None):
+            return Q(company=user.company)
         if user.is_superuser:
             return Q()
-        if getattr(user, '_impersonating', False) and user.company:
-            return Q(company=user.company)
-        if user.is_platform_user:
+        if getattr(user, 'is_platform_user', False):
             return Q(pk__isnull=True)
         if user.company_id:
-            return Q(company=user.company)
+            q = Q(company=user.company)
+            if model is not None and any(f.name == 'branch' for f in model._meta.get_fields()):
+                from saas_platform.permissions.registry import get_user_branch_ids, is_user_branch_scoped
+                if is_user_branch_scoped(user):
+                    branch_ids = get_user_branch_ids(user)
+                    if branch_ids:
+                        q &= Q(branch_id__in=branch_ids) | Q(branch__isnull=True)
+                    else:
+                        q &= Q(branch__isnull=True)
+            return q
         return Q(tenant=user)
+
+    @staticmethod
+    def _active_sales(user=None):
+        tf = DashboardManager._get_tenant_filter(user, Sale) if user else Q()
+        return Sale.objects.filter(tf, is_deleted=False, is_returned=False).exclude(status='cancelled')
+
+    @staticmethod
+    def _active_purchases(user=None):
+        tf = DashboardManager._get_tenant_filter(user, PurchaseBatch) if user else Q()
+        return PurchaseBatch.objects.filter(tf, is_deleted=False)
+
+    @staticmethod
+    def _active_inventory(user=None):
+        tf = DashboardManager._get_tenant_filter(user, Inventory) if user else Q()
+        return Inventory.objects.filter(tf, is_deleted=False)
+
+    @staticmethod
+    def _active_payments(user=None):
+        tf = DashboardManager._get_tenant_filter(user, Payment) if user else Q()
+        return Payment.objects.filter(tf, is_deleted=False).exclude(status__in=['cancelled', 'reversed'])
     
     @staticmethod
     def _build_filters(filters_dict):
@@ -109,61 +140,67 @@ class DashboardManager:
     @staticmethod
     def get_financial_overview(user=None):
         """
-        Get complete financial overview - all KPI cards
-        Used for Main Dashboard (Owner View)
+        Get complete financial overview - all KPI cards.
+        Uses live indexed tenant queries excluding soft-deleted, returned, and cancelled records.
         """
         tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        company = getattr(user, 'company', None) if user else None
         today = timezone.now().date()
-        
-        # Ensure incremental summary is up to date (this might be handled asynchronously in prod)
-        sales_summary = DailySalesSummary.objects.filter(company=company, date=today).first() if company else None
-        purchase_summary = DailyPurchaseSummary.objects.filter(company=company, date=today).first() if company else None
-        inventory_summary = DailyInventorySummary.objects.filter(company=company, date=today).first() if company else None
-        
-        # Today's Sales
-        today_sales_amount = sales_summary.total_revenue if sales_summary else Decimal('0.00')
-        
-        # Today's Purchases
-        today_purchase_amount = purchase_summary.total_cost if purchase_summary else Decimal('0.00')
-        
-        # Today's Profit
-        today_profit = sales_summary.total_profit if sales_summary else Decimal('0.00')
-        
-        # Outstanding Receivables (all pending sales across all dates, so we still need raw sum OR sum of all summaries)
-        # Using summary table: sum of pending_amount from all DailySalesSummary is not correct since it's a snapshot, wait.
-        # Pending amount is tracked per sale. Actually, pending_amount in summary is just the pending amount of sales made on that date.
-        # Total outstanding is the sum of pending amounts across all dates.
-        outstanding_receivables = DailySalesSummary.objects.filter(company=company).aggregate(total=Sum('pending_amount'))['total'] or Decimal('0.00')
-        
-        # Outstanding Payables
-        outstanding_payables = DailyPurchaseSummary.objects.filter(company=company).aggregate(total=Sum('pending_amount'))['total'] or Decimal('0.00')
-        
-        # Net Cash Position (payments received - payments made)
-        # We can still query Payment table today, or we can add it to rollups. Leaving as is for now since Payment is not massive per day.
-        payments_received = Payment.objects.filter(
-            tenant_filter, 
-            payment_type__in=['sale', 'credit'],
-            date=today
-        ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-        
-        payments_made = Payment.objects.filter(
-            tenant_filter,
-            payment_type__in=['purchase', 'advance'],
-            date=today
-        ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-        
-        net_cash_position = payments_received - payments_made
-        
-        # Inventory Value
-        inventory_value = inventory_summary.stock_value if inventory_summary else Decimal('0.00')
-        
-        # Active Buyers Count
-        active_buyers_count = Buyer.objects.filter(tenant_filter, is_active=True).count()
-        
-        # Active Suppliers Count
-        active_suppliers_count = Supplier.objects.filter(tenant_filter, is_active=True).count()
-        
+
+        sale_agg = DashboardManager._active_sales(user).aggregate(
+            today_sales=Coalesce(Sum('total_revenue', filter=Q(date=today)), Decimal('0.00')),
+            today_profit=Coalesce(Sum('profit', filter=Q(date=today)), Decimal('0.00')),
+            outstanding_receivables=Coalesce(
+                Sum('pending_amount', filter=Q(pending_amount__gt=0)),
+                Decimal('0.00'),
+            ),
+        )
+        today_sales_amount = sale_agg['today_sales']
+        today_profit = sale_agg['today_profit']
+        outstanding_receivables = sale_agg['outstanding_receivables']
+
+        purchase_agg = DashboardManager._active_purchases(user).aggregate(
+            today_purchases=Coalesce(Sum('total_expense', filter=Q(date=today)), Decimal('0.00')),
+            outstanding_payables=Coalesce(
+                Sum('pending_amount', filter=Q(pending_amount__gt=0)),
+                Decimal('0.00'),
+            ),
+        )
+        today_purchase_amount = purchase_agg['today_purchases']
+        outstanding_payables = purchase_agg['outstanding_payables']
+
+        # Net Cash Position (payments received - payments made) in 1 conditional aggregate query
+        cash_agg = DashboardManager._active_payments(user).filter(
+            payment_type__in=['sale', 'credit', 'purchase', 'advance'],
+            date=today,
+        ).aggregate(
+            received=Coalesce(
+                Sum('amount', filter=Q(payment_type__in=['sale', 'credit'])),
+                Decimal('0.00'),
+            ),
+            made=Coalesce(
+                Sum('amount', filter=Q(payment_type__in=['purchase', 'advance'])),
+                Decimal('0.00'),
+            ),
+        )
+        net_cash_position = cash_agg['received'] - cash_agg['made']
+
+        # Live Inventory Value
+        inventory_value = (
+            DashboardManager._active_inventory(user).filter(
+                remaining_packages__gt=0,
+                purchase_batch__isnull=False,
+            ).aggregate(
+                total=Coalesce(
+                    Sum(F('remaining_packages') * F('purchase_batch__cost_per_package')),
+                    Decimal('0.00'),
+                )
+            )['total']
+        )
+
+        # Active Buyers & Suppliers Count
+        active_buyers_count = Buyer.objects.filter(tenant_filter, is_active=True, is_deleted=False).count()
+        active_suppliers_count = Supplier.objects.filter(tenant_filter, is_active=True, is_deleted=False).count()
+
         return {
             'today_sales': today_sales_amount,
             'today_purchases': today_purchase_amount,
@@ -183,48 +220,35 @@ class DashboardManager:
     
     @staticmethod
     def get_sales_trend(user=None, days=7, filters=None):
-        """Get sales trend for last N days with optional filters"""
+        """Get live sales trend for last N days with optional filters"""
         tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
         end_date = timezone.now().date()
         start_date = end_date - timedelta(days=days - 1)
-        
-        # Use DailySalesSummary rollup
-        company = _user_company(user) if user else None
-        
-        # Apply additional filters if provided
+
         additional_filters = DashboardManager._build_filters(filters or {})
-        
-        if user and additional_filters:
-            rows = (
-                Sale.objects.filter(
-                    tenant_filter,
-                    date__gte=start_date,
-                    date__lte=end_date,
-                )
-                .filter(additional_filters)
-                .values('date')
-                .annotate(
-                    revenue=Sum('total_revenue'),
-                    profit=Sum('profit'),
-                    count=Count('id'),
-                )
-                .order_by('date')
+        sales_qs = (
+            Sale.objects.filter(
+                tenant_filter,
+                date__gte=start_date,
+                date__lte=end_date,
+                is_deleted=False,
+                is_returned=False,
             )
-        else:
-            rows = (
-                DailySalesSummary.objects.filter(
-                    company=company,
-                    date__gte=start_date,
-                    date__lte=end_date,
-                )
-                .values('date')
-                .annotate(
-                    revenue=Sum('total_revenue'),
-                    profit=Sum('total_profit'),
-                    count=Sum('sales_count'),
-                )
-                .order_by('date')
+            .exclude(status='cancelled')
+        )
+        if additional_filters:
+            sales_qs = sales_qs.filter(additional_filters)
+
+        rows = (
+            sales_qs
+            .values('date')
+            .annotate(
+                revenue=Sum('total_revenue'),
+                profit=Sum('profit'),
+                count=Count('id'),
             )
+            .order_by('date')
+        )
 
         # Build a dict for O(1) lookup, then fill gaps with zeros
         row_map = {r['date']: r for r in rows}
@@ -322,9 +346,7 @@ class DashboardManager:
     @staticmethod
     def get_top_buyers(user=None, limit=5):
         """Get top N buyers by revenue"""
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        buyers = Sale.objects.filter(tenant_filter).values(
+        buyers = DashboardManager._active_sales(user).values(
             'buyer__id', 'buyer__name'
         ).annotate(
             total_revenue=Sum('total_revenue'),
@@ -332,15 +354,13 @@ class DashboardManager:
             order_count=Count('id'),
             pending_amount=Sum('pending_amount')
         ).order_by('-total_revenue')[:limit]
-        
+
         return list(buyers)
-    
+
     @staticmethod
     def get_top_fish_by_sales(user=None, limit=5):
         """Get top N fish by sales volume"""
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        fish_sales = Sale.objects.filter(tenant_filter).values(
+        fish_sales = DashboardManager._active_sales(user).values(
             'batch__fish__id', 'batch__fish__name'
         ).annotate(
             total_revenue=Sum('total_revenue'),
@@ -349,33 +369,29 @@ class DashboardManager:
             weight_sold=Sum(F('selling_weight_per_package') * F('number_of_packages_sold')),
             order_count=Count('id')
         ).order_by('-total_revenue')[:limit]
-        
+
         return list(fish_sales)
-    
+
     @staticmethod
     def get_sales_by_payment_method(user=None):
-        """Get sales breakdown by actual payment mode (cash, upi, credit, etc.)"""
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
+        """Get sales breakdown by actual payment mode in a single GROUP BY query."""
+        rows = (
+            DashboardManager._active_payments(user)
+            .filter(payment_type__in=['sale', 'credit'])
+            .values('payment_mode')
+            .annotate(total=Sum('amount'), count=Count('id'))
+        )
+        by_mode = {row['payment_mode']: row for row in rows}
 
-        result = []
-        for mode, label in Payment.PAYMENT_MODE_CHOICES:
-            payments = Payment.objects.filter(
-                tenant_filter,
-                payment_mode=mode,
-                payment_type__in=['sale', 'credit'],
-            ).aggregate(
-                total=Sum('amount'),
-                count=Count('id'),
-            )
-
-            result.append({
+        return [
+            {
                 'payment_mode': mode,
                 'label': label,
-                'total': payments['total'] or Decimal('0.00'),
-                'count': payments['count'] or 0,
-            })
-
-        return result
+                'total': (by_mode[mode]['total'] or Decimal('0.00')) if mode in by_mode else Decimal('0.00'),
+                'count': (by_mode[mode]['count'] or 0) if mode in by_mode else 0,
+            }
+            for mode, label in Payment.PAYMENT_MODE_CHOICES
+        ]
     
     # ============================================================
     # CHART SYSTEM — NEW MVP ENDPOINTS
@@ -400,7 +416,8 @@ class DashboardManager:
         trunc_fn = trunc_map.get(period, TruncDay('date'))
 
         buckets = (
-            Sale.objects.filter(tenant_filter, date__gte=start_date, date__lte=end_date)
+            DashboardManager._active_sales(user)
+            .filter(date__gte=start_date, date__lte=end_date)
             .annotate(bucket=trunc_fn)
             .values('bucket')
             .annotate(
@@ -574,8 +591,8 @@ class DashboardManager:
         d60 = today - timedelta(days=60)
         d90 = today - timedelta(days=90)
 
-        # Sales with pending amount > 0
-        qs = Sale.objects.filter(tenant_filter, pending_amount__gt=0)
+        # Sales with pending amount > 0 (excluding deleted/returned/cancelled)
+        qs = DashboardManager._active_sales(user).filter(pending_amount__gt=0)
         
         # We will use Coalesce to fallback to date if due_date is null, but for simplicity we can just use date.
         # Actually due_date is best if available.
@@ -613,58 +630,58 @@ class DashboardManager:
     def get_inventory_health(user=None):
         """
         Tier 1: Core Production Chart - Inventory Health
-        Group inventory by status: Healthy, Low, Critical, Expiring
+        Group inventory by status (Healthy, Low, Expiring, Critical) in 1 query.
         """
         tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
         today = timezone.now().date()
         expiry_threshold = today + timedelta(days=3)
 
-        qs = Inventory.objects.filter(tenant_filter)
-        
-        # We can run 4 counts instead of a complex annotation to get value and kg sum for each
-        def get_metrics(q):
-            res = q.aggregate(
-                count=Count('id'),
-                kg=Sum('remaining_weight_kg'),
-                # value is approximate: remaining_weight * purchase_batch__price_per_kg
-                value=Sum(F('remaining_weight_kg') * F('purchase_batch__price_per_kg'), output_field=DecimalField())
-            )
-            return {
-                'count': res['count'] or 0,
-                'kg': float(res['kg'] or 0),
-                'value': float(res['value'] or 0)
-            }
+        q_expiring = Q(expiry_date__lte=expiry_threshold, remaining_packages__gt=0)
+        q_healthy = Q(status='in_stock', remaining_packages__gt=0) & ~Q(expiry_date__lte=expiry_threshold)
+        q_low = Q(status='low_stock', remaining_packages__gt=0) & ~Q(expiry_date__lte=expiry_threshold)
+        q_critical = Q(status='out_of_stock')
 
-        # Healthy: in_stock, not expiring soon
-        healthy = qs.filter(
-            status='in_stock',
-            remaining_packages__gt=0
-        ).exclude(
-            expiry_date__lte=expiry_threshold
+        value_expr = F('remaining_weight_kg') * F('purchase_batch__price_per_kg')
+        agg = Inventory.objects.filter(tenant_filter).aggregate(
+            healthy_count=Count('id', filter=q_healthy),
+            healthy_kg=Sum('remaining_weight_kg', filter=q_healthy),
+            healthy_value=Sum(value_expr, filter=q_healthy, output_field=DecimalField()),
+            low_count=Count('id', filter=q_low),
+            low_kg=Sum('remaining_weight_kg', filter=q_low),
+            low_value=Sum(value_expr, filter=q_low, output_field=DecimalField()),
+            expiring_count=Count('id', filter=q_expiring),
+            expiring_kg=Sum('remaining_weight_kg', filter=q_expiring),
+            expiring_value=Sum(value_expr, filter=q_expiring, output_field=DecimalField()),
+            critical_count=Count('id', filter=q_critical),
+            critical_kg=Sum('remaining_weight_kg', filter=q_critical),
+            critical_value=Sum(value_expr, filter=q_critical, output_field=DecimalField()),
         )
-        
-        # Expiring: expiring within 3 days, still in stock
-        expiring = qs.filter(
-            expiry_date__lte=expiry_threshold,
-            remaining_packages__gt=0
-        )
-        
-        # Low: status='low_stock' and not expiring soon
-        low = qs.filter(
-            status='low_stock',
-            remaining_packages__gt=0
-        ).exclude(
-            expiry_date__lte=expiry_threshold
-        )
-        
-        # Critical: status='out_of_stock'
-        critical = qs.filter(status='out_of_stock')
 
         return [
-            {'status': 'Healthy', **get_metrics(healthy)},
-            {'status': 'Low Stock', **get_metrics(low)},
-            {'status': 'Expiring Soon', **get_metrics(expiring)},
-            {'status': 'Critical', **get_metrics(critical)},
+            {
+                'status': 'Healthy',
+                'count': agg['healthy_count'] or 0,
+                'kg': float(agg['healthy_kg'] or 0),
+                'value': float(agg['healthy_value'] or 0),
+            },
+            {
+                'status': 'Low Stock',
+                'count': agg['low_count'] or 0,
+                'kg': float(agg['low_kg'] or 0),
+                'value': float(agg['low_value'] or 0),
+            },
+            {
+                'status': 'Expiring Soon',
+                'count': agg['expiring_count'] or 0,
+                'kg': float(agg['expiring_kg'] or 0),
+                'value': float(agg['expiring_value'] or 0),
+            },
+            {
+                'status': 'Critical',
+                'count': agg['critical_count'] or 0,
+                'kg': float(agg['critical_kg'] or 0),
+                'value': float(agg['critical_value'] or 0),
+            },
         ]
 
     @staticmethod
@@ -678,18 +695,15 @@ class DashboardManager:
         start_date = end_date - timedelta(days=days-1)
 
         # 1. Purchase Aggregation
-        purchase_qs = PurchaseBatch.objects.filter(
-            tenant_filter,
+        purchase_qs = DashboardManager._active_purchases(user).filter(
             date__range=[start_date, end_date],
-            is_deleted=False
         ).values('date').annotate(
             purchase_kg=Sum('total_weight')
         )
         purchase_map = {row['date']: float(row['purchase_kg'] or 0) for row in purchase_qs}
 
         # 2. Sales Aggregation
-        sales_qs = Sale.objects.filter(
-            tenant_filter,
+        sales_qs = DashboardManager._active_sales(user).filter(
             date__range=[start_date, end_date]
         ).values('date').annotate(
             sales_kg=Sum(F('number_of_packages_sold') * F('selling_weight_per_package'), output_field=DecimalField())
@@ -785,30 +799,34 @@ class DashboardManager:
     
     @staticmethod
     def get_inventory_overview(user=None):
-        """Get complete inventory overview"""
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        # Total stock quantity
-        total_packages = Inventory.objects.filter(tenant_filter).aggregate(
-            total=Sum('remaining_packages')
-        )['total'] or 0
-        
-        total_weight = Inventory.objects.filter(tenant_filter).aggregate(
-            total=Sum('remaining_weight_kg')
-        )['total'] or Decimal('0.00')
-        
+        """Get complete inventory overview with consolidated stock aggregates."""
+        active_inv = DashboardManager._active_inventory(user)
+
+        stock_agg = active_inv.aggregate(
+            total_packages=Coalesce(Sum('remaining_packages'), 0),
+            total_weight=Coalesce(Sum('remaining_weight_kg'), Decimal('0.00')),
+            inventory_value=Coalesce(
+                Sum(
+                    F('remaining_packages') * F('purchase_batch__cost_per_package'),
+                    filter=Q(remaining_packages__gt=0, purchase_batch__isnull=False),
+                ),
+                Decimal('0.00'),
+            ),
+        )
+        total_packages = stock_agg['total_packages']
+        total_weight = stock_agg['total_weight']
+        inventory_value = stock_agg['inventory_value']
+
         # Low stock items
-        low_stock_items = Inventory.objects.filter(
-            tenant_filter,
+        low_stock_items = active_inv.filter(
             status='low_stock'
         ).values('fish__name', 'remaining_packages', 'reorder_level')
-        
+
         # Expiring batches (next 3 days)
         today = timezone.now().date()
         expiry_threshold = today + timedelta(days=3)
-        
-        expiring_batches = Inventory.objects.filter(
-            tenant_filter,
+
+        expiring_batches = active_inv.filter(
             expiry_date__isnull=False,
             expiry_date__lte=expiry_threshold,
             expiry_date__gte=today,
@@ -819,24 +837,14 @@ class DashboardManager:
             'expiry_date',
             'remaining_packages'
         ).order_by('expiry_date')
-        
+
         # Dead stock (no movement in 7 days)
-        seven_days_ago = today - timedelta(days=7)
-        dead_stock = Inventory.objects.filter(
-            tenant_filter,
+        seven_days_ago = timezone.now() - timedelta(days=7)
+        dead_stock = active_inv.filter(
             remaining_packages__gt=0,
             last_moved_at__lt=seven_days_ago
         ).values('fish__name', 'remaining_packages', 'last_moved_at')
-        
-        # Inventory value — single DB aggregation instead of Python loop
-        inventory_value = Inventory.objects.filter(
-            tenant_filter,
-            remaining_packages__gt=0,
-            purchase_batch__isnull=False,
-        ).aggregate(
-            total=Sum(F('remaining_packages') * F('purchase_batch__cost_per_package'))
-        )['total'] or Decimal('0.00')
-        
+
         return {
             'total_packages': total_packages,
             'total_weight_kg': total_weight,
@@ -852,7 +860,7 @@ class DashboardManager:
         tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
 
         rows = (
-            Inventory.objects.filter(tenant_filter, remaining_packages__gt=0)
+            DashboardManager._active_inventory(user).filter(remaining_packages__gt=0)
             .values('fish__category__id', 'fish__category__name')
             .annotate(
                 total_packages=Sum('remaining_packages'),
@@ -878,8 +886,8 @@ class DashboardManager:
         """Get profit margin by batch"""
         tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
         
-        batches = PurchaseBatch.objects.filter(
-            tenant_filter,
+        active_sale_filter = Q(sales__is_deleted=False, sales__is_returned=False) & ~Q(sales__status='cancelled')
+        batches = DashboardManager._active_purchases(user).filter(
             status__in=['partial', 'paid']
         ).values(
             'batch_number',
@@ -887,9 +895,9 @@ class DashboardManager:
             'total_expense',
             'date'
         ).annotate(
-            revenue=Sum('sales__total_revenue'),
-            profit=Sum('sales__profit'),
-            packages_sold=Sum('sales__number_of_packages_sold')
+            revenue=Sum('sales__total_revenue', filter=active_sale_filter),
+            profit=Sum('sales__profit', filter=active_sale_filter),
+            packages_sold=Sum('sales__number_of_packages_sold', filter=active_sale_filter)
         ).order_by('-date')[:20]
         
         result = []
@@ -918,82 +926,81 @@ class DashboardManager:
     
     @staticmethod
     def get_payment_cashflow(user=None, days=30):
-        """Get cash flow data for last N days"""
+        """Get cash flow data for last N days in a single grouped query."""
         tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
         end_date = timezone.now().date()
         start_date = end_date - timedelta(days=days - 1)
-        
+
+        rows = (
+            DashboardManager._active_payments(user)
+            .filter(
+                date__range=[start_date, end_date],
+                payment_type__in=['sale', 'credit', 'purchase', 'advance'],
+            )
+            .values('date')
+            .annotate(
+                payments_in=Coalesce(
+                    Sum('amount', filter=Q(payment_type__in=['sale', 'credit'])),
+                    Decimal('0.00'),
+                ),
+                payments_out=Coalesce(
+                    Sum('amount', filter=Q(payment_type__in=['purchase', 'advance'])),
+                    Decimal('0.00'),
+                ),
+            )
+            .order_by('date')
+        )
+        by_date = {row['date']: row for row in rows}
+
         daily_flow = []
         current_date = start_date
-        
         while current_date <= end_date:
-            # Payments received (from sales)
-            payments_in = Payment.objects.filter(
-                tenant_filter,
-                payment_type__in=['sale', 'credit'],
-                date=current_date
-            ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-            
-            # Payments made (for purchases)
-            payments_out = Payment.objects.filter(
-                tenant_filter,
-                payment_type__in=['purchase', 'advance'],
-                date=current_date
-            ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-            
+            row = by_date.get(current_date)
+            payments_in = row['payments_in'] if row else Decimal('0.00')
+            payments_out = row['payments_out'] if row else Decimal('0.00')
             daily_flow.append({
                 'date': current_date,
                 'payments_in': payments_in,
                 'payments_out': payments_out,
                 'net_flow': payments_in - payments_out,
             })
-            
             current_date += timedelta(days=1)
-        
+
         return daily_flow
-    
+
     @staticmethod
     def get_payment_summary(user=None):
-        """Get payment summary"""
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
+        """Get payment summary with consolidated Sale aggregates."""
         today = timezone.now().date()
-        
-        # Payments received today
-        payments_received_today = Payment.objects.filter(
-            tenant_filter,
+
+        payments_received_today = DashboardManager._active_payments(user).filter(
             payment_type__in=['sale', 'credit'],
             date=today
         ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-        
-        # Pending payments (from sales with pending status)
-        pending_sales = Sale.objects.filter(
-            tenant_filter,
+
+        sale_agg = DashboardManager._active_sales(user).filter(
             payment_status__in=['pending', 'partial', 'overdue']
-        ).aggregate(total=Sum('pending_amount'))['total'] or Decimal('0.00')
-        
-        # Overdue payments
-        overdue_payments = Sale.objects.filter(
-            tenant_filter,
-            payment_status='overdue'
         ).aggregate(
-            total=Sum('pending_amount'),
-            count=Count('id')
+            pending_sales=Coalesce(Sum('pending_amount'), Decimal('0.00')),
+            overdue_total=Coalesce(
+                Sum('pending_amount', filter=Q(payment_status='overdue')),
+                Decimal('0.00'),
+            ),
+            overdue_count=Count('id', filter=Q(payment_status='overdue')),
         )
-        
-        # Supplier payment dues
-        supplier_dues = PurchaseBatch.objects.filter(
-            tenant_filter,
+
+        supplier_dues = DashboardManager._active_purchases(user).filter(
             pending_amount__gt=0
         ).aggregate(
             total=Sum('pending_amount'),
             count=Count('id')
         )
-        
+
         return {
             'payments_received_today': payments_received_today,
-            'pending_sales_amount': pending_sales,
-            'overdue_amount': overdue_payments['total'] or Decimal('0.00'),
-            'overdue_count': overdue_payments['count'] or 0,
+            'pending_sales_amount': sale_agg['pending_sales'],
+            'overdue_amount': sale_agg['overdue_total'],
+            'overdue_count': sale_agg['overdue_count'],
             'supplier_dues_amount': supplier_dues['total'] or Decimal('0.00'),
             'supplier_dues_count': supplier_dues['count'] or 0,
         }
@@ -1001,10 +1008,7 @@ class DashboardManager:
     @staticmethod
     def get_credit_customers(user=None, limit=10):
         """Get credit customers with pending payments"""
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        customers = Sale.objects.filter(
-            tenant_filter,
+        customers = DashboardManager._active_sales(user).filter(
             pending_amount__gt=0
         ).values(
             'buyer__id',
@@ -1041,136 +1045,163 @@ class DashboardManager:
     
     @staticmethod
     def get_operational_dashboard(user=None):
-        """Get daily operational data"""
+        """Get daily operational data with consolidated queries."""
         tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
         today = timezone.now().date()
-        
-        # Orders to deliver today (sales with pending delivery)
-        orders_to_deliver = Sale.objects.filter(
-            tenant_filter,
-            delivery_status='pending'
-        ).exclude(date=today).count()
-        
-        # Pending purchases (not yet completed)
-        pending_purchases = PurchaseBatch.objects.filter(
-            tenant_filter,
-            status__in=['pending', 'partial']
-        ).count()
-        
+
+        sale_counts = DashboardManager._active_sales(user).aggregate(
+            orders_to_deliver=Count('id', filter=Q(delivery_status__in=['pending', 'shipped'])),
+            sales_waiting_payment=Count('id', filter=Q(payment_status__in=['pending', 'partial', 'overdue'])),
+            delivered_today=Count('id', filter=Q(delivery_status='delivered', date=today)),
+            delivered_total=Count('id', filter=Q(delivery_status='delivered')),
+            non_cancelled_total=Count('id', filter=~Q(delivery_status='cancelled')),
+        )
+
+        active_purchases = DashboardManager._active_purchases(user)
+        purchase_counts = active_purchases.aggregate(
+            pending_purchases=Count('id', filter=Q(status__in=['pending', 'partial'])),
+            today_purchases_count=Count('id', filter=Q(date=today)),
+        )
+        pending_purchases = purchase_counts['pending_purchases']
+        today_purchases_count = purchase_counts['today_purchases_count']
+
         # Open purchase batches (unsold inventory)
-        open_batches = PurchaseBatch.objects.filter(
-            tenant_filter
-        ).annotate(
-            remaining=Sum('number_of_packages') - Sum('sales__number_of_packages_sold')
+        open_batches = active_purchases.annotate(
+            remaining=F('number_of_packages') - Coalesce(
+                Sum('sales__number_of_packages_sold', filter=Q(sales__is_deleted=False, sales__is_returned=False) & ~Q(sales__status='cancelled')),
+                Value(0),
+            )
         ).filter(remaining__gt=0).count()
-        
-        # Sales waiting for payment
-        sales_waiting_payment = Sale.objects.filter(
-            tenant_filter,
-            payment_status__in=['pending', 'partial', 'overdue']
+
+        active_inv = DashboardManager._active_inventory(user)
+        low_stock_items = active_inv.filter(
+            Q(status__in=['low_stock', 'out_of_stock']) | Q(remaining_packages__lte=F('reorder_level')),
         ).count()
-        
-        # Recently added buyers (last 7 days)
+
+        expiring_soon_items = active_inv.filter(
+            remaining_packages__gt=0,
+            expiry_date__lte=today + timedelta(days=3),
+        ).count()
+
+        non_cancelled = sale_counts['non_cancelled_total'] or 0
+        delivered_total = sale_counts['delivered_total'] or 0
+        on_time_rate = round((delivered_total / non_cancelled) * 100, 1) if non_cancelled > 0 else 100.0
+
+        # Recently added buyers & suppliers (last 7 days)
         week_ago_dt = timezone.now() - timedelta(days=7)
         recent_buyers = Buyer.objects.filter(
             tenant_filter,
+            is_deleted=False,
             created_at__gte=week_ago_dt
         ).count()
-        
-        # Recently added suppliers (last 7 days)
+
         recent_suppliers = Supplier.objects.filter(
             tenant_filter,
+            is_deleted=False,
             created_at__gte=week_ago_dt
         ).count()
-        
+
         return {
-            'orders_to_deliver': orders_to_deliver,
+            'orders_to_deliver': sale_counts['orders_to_deliver'],
             'pending_purchases': pending_purchases,
+            'today_purchases_count': today_purchases_count,
             'open_purchase_batches': open_batches,
-            'sales_waiting_payment': sales_waiting_payment,
+            'sales_waiting_payment': sale_counts['sales_waiting_payment'],
+            'delivered_today': sale_counts['delivered_today'],
+            'on_time_delivery_rate': on_time_rate,
+            'low_stock_items': low_stock_items,
+            'expiring_soon_items': expiring_soon_items,
             'recent_buyers': recent_buyers,
             'recent_suppliers': recent_suppliers,
         }
-    
+
     # ============================================================
     # RISK ALERTS
     # ============================================================
-    
+
     @staticmethod
     def get_risk_alerts(user=None):
-        """Get all risk alerts for the tenant"""
+        """Get all risk alerts for the tenant without redundant or N+1 queries."""
         tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
         today = timezone.now().date()
-        
         alerts = []
-        
-        # 1. Expired inventory
-        expired_inventory = Inventory.objects.filter(
-            tenant_filter,
-            expiry_date__lt=today,
-            remaining_packages__gt=0
-        ).values('fish__name', 'remaining_packages', 'expiry_date')
-        
-        if expired_inventory:
+
+        # 1. Expired inventory (single evaluation)
+        expired_items = list(
+            Inventory.objects.filter(
+                tenant_filter,
+                expiry_date__lt=today,
+                remaining_packages__gt=0,
+            ).values('fish__name', 'remaining_packages', 'expiry_date')
+        )
+        if expired_items:
             alerts.append({
                 'type': 'expired_inventory',
                 'severity': 'high',
                 'title': 'Expired Inventory',
-                'message': f'{expired_inventory.count()} items have expired',
-                'items': list(expired_inventory),
+                'message': f'{len(expired_items)} items have expired',
+                'items': expired_items,
             })
-        
-        # 2. Negative profit sales
-        negative_profit_sales = Sale.objects.filter(
-            tenant_filter,
-            profit__lt=0
-        ).values(
-            'invoice_number',
-            'buyer__name',
-            'profit',
-            'date'
-        ).order_by('date')[:10]
-        
-        if negative_profit_sales:
+
+        # 2. Negative profit sales (single evaluation)
+        negative_profit_items = list(
+            Sale.objects.filter(
+                tenant_filter,
+                profit__lt=0,
+            ).values(
+                'invoice_number',
+                'buyer__name',
+                'profit',
+                'date',
+            ).order_by('date')[:10]
+        )
+        if negative_profit_items:
             alerts.append({
                 'type': 'negative_profit',
                 'severity': 'high',
                 'title': 'Negative Profit Sales',
-                'message': f'{negative_profit_sales.count()} sales have negative profit',
-                'items': list(negative_profit_sales),
+                'message': f'{len(negative_profit_items)} sales have negative profit',
+                'items': negative_profit_items,
             })
-        
-        # 3. Expiring soon inventory (next 3 days)
+
+        # 3. Expiring soon inventory (next 3 days, single evaluation)
         expiry_threshold = today + timedelta(days=3)
-        expiring_soon = Inventory.objects.filter(
-            tenant_filter,
-            expiry_date__isnull=False,
-            expiry_date__gte=today,
-            expiry_date__lte=expiry_threshold,
-            remaining_packages__gt=0
-        ).values('fish__name', 'expiry_date', 'remaining_packages')
-        
-        if expiring_soon:
+        expiring_items = list(
+            Inventory.objects.filter(
+                tenant_filter,
+                expiry_date__isnull=False,
+                expiry_date__gte=today,
+                expiry_date__lte=expiry_threshold,
+                remaining_packages__gt=0,
+            ).values('fish__name', 'expiry_date', 'remaining_packages')
+        )
+        if expiring_items:
             alerts.append({
                 'type': 'expiring_soon',
                 'severity': 'medium',
                 'title': 'Expiring Soon',
-                'message': f'{expiring_soon.count()} batches expiring in 3 days',
-                'items': list(expiring_soon),
+                'message': f'{len(expiring_items)} batches expiring in 3 days',
+                'items': expiring_items,
             })
-        
-        # 4. Buyer credit limit exceeded
-        buyers_over_limit = []
-        buyers = Buyer.objects.filter(tenant_filter, credit_limit__gt=0)
-        for buyer in buyers:
-            pending = buyer.get_total_pending()
-            if pending > buyer.credit_limit:
-                buyers_over_limit.append({
-                    'buyer_name': buyer.name,
-                    'credit_limit': buyer.credit_limit,
-                    'pending_amount': pending,
-                })
-        
+
+        # 4. Buyer credit limit exceeded (1 annotated query instead of N+1 loop)
+        buyers_over_limit = list(
+            Buyer.objects.filter(tenant_filter, credit_limit__gt=0)
+            .annotate(
+                pending_amount=Coalesce(
+                    Sum(
+                        'sales__pending_amount',
+                        filter=Q(
+                            sales__is_deleted=False,
+                            sales__payment_status__in=['pending', 'partial'],
+                        ),
+                    ),
+                    Decimal('0.00'),
+                )
+            )
+            .filter(pending_amount__gt=F('credit_limit'))
+            .values('credit_limit', 'pending_amount', buyer_name=F('name'))
+        )
         if buyers_over_limit:
             alerts.append({
                 'type': 'credit_limit_exceeded',
@@ -1179,62 +1210,65 @@ class DashboardManager:
                 'message': f'{len(buyers_over_limit)} buyers exceeded credit limit',
                 'items': buyers_over_limit,
             })
-        
-        # 5. Supplier unpaid > X days (default 30 days)
+
+        # 5. Supplier unpaid > 30 days (single evaluation)
         thirty_days_ago = today - timedelta(days=30)
-        overdue_suppliers = PurchaseBatch.objects.filter(
-            tenant_filter,
-            pending_amount__gt=0,
-            date__lt=thirty_days_ago
-        ).values(
-            'supplier__name',
-            'pending_amount',
-            'date'
-        ).order_by('-pending_amount')[:10]
-        
-        if overdue_suppliers:
+        overdue_supplier_items = list(
+            PurchaseBatch.objects.filter(
+                tenant_filter,
+                pending_amount__gt=0,
+                date__lt=thirty_days_ago,
+            ).values(
+                'supplier__name',
+                'pending_amount',
+                'date',
+            ).order_by('-pending_amount')[:10]
+        )
+        if overdue_supplier_items:
             alerts.append({
                 'type': 'supplier_overdue',
                 'severity': 'medium',
                 'title': 'Supplier Payments Overdue',
-                'message': f'{overdue_suppliers.count()} payments overdue > 30 days',
-                'items': list(overdue_suppliers),
+                'message': f'{len(overdue_supplier_items)} payments overdue > 30 days',
+                'items': overdue_supplier_items,
             })
-        
-        # 6. Low stock alerts
-        low_stock = Inventory.objects.filter(
-            tenant_filter,
-            status='low_stock'
-        ).values('fish__name', 'remaining_packages', 'reorder_level')
-        
-        if low_stock:
+
+        # 6. Low stock alerts (single evaluation)
+        low_stock_items = list(
+            Inventory.objects.filter(
+                tenant_filter,
+                status='low_stock',
+            ).values('fish__name', 'remaining_packages', 'reorder_level')
+        )
+        if low_stock_items:
             alerts.append({
                 'type': 'low_stock',
                 'severity': 'medium',
                 'title': 'Low Stock Alert',
-                'message': f'{low_stock.count()} items are low on stock',
-                'items': list(low_stock),
+                'message': f'{len(low_stock_items)} items are low on stock',
+                'items': low_stock_items,
             })
-        
-        # 7. Overdue sales payments
-        overdue_sales = Sale.objects.filter(
-            tenant_filter,
-            payment_status='overdue'
-        ).values(
-            'buyer__name',
-            'pending_amount',
-            'due_date'
-        ).order_by('-pending_amount')[:10]
-        
-        if overdue_sales:
+
+        # 7. Overdue sales payments (single evaluation)
+        overdue_sale_items = list(
+            Sale.objects.filter(
+                tenant_filter,
+                payment_status='overdue',
+            ).values(
+                'buyer__name',
+                'pending_amount',
+                'due_date',
+            ).order_by('-pending_amount')[:10]
+        )
+        if overdue_sale_items:
             alerts.append({
                 'type': 'overdue_payments',
                 'severity': 'high',
                 'title': 'Overdue Payments',
-                'message': f'{overdue_sales.count()} payments are overdue',
-                'items': list(overdue_sales),
+                'message': f'{len(overdue_sale_items)} payments are overdue',
+                'items': overdue_sale_items,
             })
-        
+
         return alerts
     
     # ============================================================
@@ -1330,320 +1364,252 @@ class DashboardManager:
     
     @staticmethod
     def get_today_summary(user=None):
-        """Get summary for today"""
+        """Get summary for today in 2 consolidated aggregate queries."""
         today = timezone.now().date()
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        # Today's purchases
-        today_purchases = PurchaseBatch.objects.filter(tenant_filter, date=today)
-        total_purchase_amount = today_purchases.aggregate(
-            total=Sum('total_expense')
-        )['total'] or Decimal('0.00')
-        
-        total_packages_bought = today_purchases.aggregate(
-            total=Sum('number_of_packages')
-        )['total'] or 0
-        
-        # Today's sales
-        today_sales = Sale.objects.filter(tenant_filter, date=today)
-        total_sales_amount = today_sales.aggregate(
-            total=Sum('total_revenue')
-        )['total'] or Decimal('0.00')
-        
-        total_packages_sold = today_sales.aggregate(
-            total=Sum('number_of_packages_sold')
-        )['total'] or 0
-        
-        total_profit = today_sales.aggregate(
-            total=Sum('profit')
-        )['total'] or Decimal('0.00')
-        
-        # Pending amounts
-        pending_purchase = today_purchases.aggregate(
-            total=Sum('pending_amount')
-        )['total'] or Decimal('0.00')
-        
-        pending_sales = today_sales.aggregate(
-            total=Sum('pending_amount')
-        )['total'] or Decimal('0.00')
-        
+
+        purchase_agg = DashboardManager._active_purchases(user).filter(date=today).aggregate(
+            total_purchase_amount=Coalesce(Sum('total_expense'), Decimal('0.00')),
+            total_packages_bought=Coalesce(Sum('number_of_packages'), 0),
+            pending_purchase_amount=Coalesce(Sum('pending_amount'), Decimal('0.00')),
+            purchase_count=Count('id'),
+        )
+
+        sale_agg = DashboardManager._active_sales(user).filter(date=today).aggregate(
+            total_sales_amount=Coalesce(Sum('total_revenue'), Decimal('0.00')),
+            total_packages_sold=Coalesce(Sum('number_of_packages_sold'), 0),
+            total_profit=Coalesce(Sum('profit'), Decimal('0.00')),
+            pending_sales_amount=Coalesce(Sum('pending_amount'), Decimal('0.00')),
+            sale_count=Count('id'),
+        )
+
         return {
             'date': today,
-            'total_purchase_amount': total_purchase_amount,
-            'total_packages_bought': total_packages_bought,
-            'total_sales_amount': total_sales_amount,
-            'total_packages_sold': total_packages_sold,
-            'total_profit': total_profit,
-            'pending_purchase_amount': pending_purchase,
-            'pending_sales_amount': pending_sales,
-            'purchase_count': today_purchases.count(),
-            'sale_count': today_sales.count(),
+            'total_purchase_amount': purchase_agg['total_purchase_amount'],
+            'total_packages_bought': purchase_agg['total_packages_bought'],
+            'total_sales_amount': sale_agg['total_sales_amount'],
+            'total_packages_sold': sale_agg['total_packages_sold'],
+            'total_profit': sale_agg['total_profit'],
+            'pending_purchase_amount': purchase_agg['pending_purchase_amount'],
+            'pending_sales_amount': sale_agg['pending_sales_amount'],
+            'purchase_count': purchase_agg['purchase_count'],
+            'sale_count': sale_agg['sale_count'],
         }
-    
+
     @staticmethod
     def get_monthly_summary(year=None, month=None, user=None):
-        """Get summary for a specific month"""
+        """Get summary for a specific month in 2 consolidated aggregate queries."""
         if year is None:
             year = timezone.now().year
         if month is None:
             month = timezone.now().month
-            
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-            
-        # Filter by month
-        purchases = PurchaseBatch.objects.filter(
-            tenant_filter,
-            date__year=year,
-            date__month=month
+
+        purchase_agg = DashboardManager._active_purchases(user).filter(
+            date__year=year, date__month=month
+        ).aggregate(
+            total_purchase=Coalesce(Sum('total_expense'), Decimal('0.00')),
+            purchase_count=Count('id'),
         )
-        
-        sales = Sale.objects.filter(
-            tenant_filter,
-            date__year=year,
-            date__month=month
+
+        sale_agg = DashboardManager._active_sales(user).filter(
+            date__year=year, date__month=month
+        ).aggregate(
+            total_sales=Coalesce(Sum('total_revenue'), Decimal('0.00')),
+            total_profit=Coalesce(Sum('profit'), Decimal('0.00')),
+            sale_count=Count('id'),
         )
-        
-        total_purchase = purchases.aggregate(
-            total=Sum('total_expense')
-        )['total'] or Decimal('0.00')
-        
-        total_sales = sales.aggregate(
-            total=Sum('total_revenue')
-        )['total'] or Decimal('0.00')
-        
-        total_profit = sales.aggregate(
-            total=Sum('profit')
-        )['total'] or Decimal('0.00')
-        
+
         return {
             'year': year,
             'month': month,
-            'total_purchase_amount': total_purchase,
-            'total_sales_amount': total_sales,
-            'total_profit': total_profit,
-            'purchase_count': purchases.count(),
-            'sale_count': sales.count(),
+            'total_purchase_amount': purchase_agg['total_purchase'],
+            'total_sales_amount': sale_agg['total_sales'],
+            'total_profit': sale_agg['total_profit'],
+            'purchase_count': purchase_agg['purchase_count'],
+            'sale_count': sale_agg['sale_count'],
         }
-    
+
     @staticmethod
     def get_yearly_summary(year=None, user=None):
-        """Get summary for a specific year"""
+        """Get summary for a specific year using 2 grouped DB queries instead of 41."""
         if year is None:
             year = timezone.now().year
-            
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-            
-        purchases = PurchaseBatch.objects.filter(tenant_filter, date__year=year)
-        sales = Sale.objects.filter(tenant_filter, date__year=year)
-        
-        total_purchase = purchases.aggregate(
-            total=Sum('total_expense')
-        )['total'] or Decimal('0.00')
-        
-        total_sales = sales.aggregate(
-            total=Sum('total_revenue')
-        )['total'] or Decimal('0.00')
-        
-        total_profit = sales.aggregate(
-            total=Sum('profit')
-        )['total'] or Decimal('0.00')
-        
-        # Monthly breakdown
+
+        purchase_rows = (
+            DashboardManager._active_purchases(user)
+            .filter(date__year=year)
+            .annotate(month_dt=TruncMonth('date'))
+            .values('month_dt')
+            .annotate(
+                total=Coalesce(Sum('total_expense'), Decimal('0.00')),
+                count=Count('id'),
+            )
+        )
+        sale_rows = (
+            DashboardManager._active_sales(user)
+            .filter(date__year=year)
+            .annotate(month_dt=TruncMonth('date'))
+            .values('month_dt')
+            .annotate(
+                total_sales=Coalesce(Sum('total_revenue'), Decimal('0.00')),
+                total_profit=Coalesce(Sum('profit'), Decimal('0.00')),
+                count=Count('id'),
+            )
+        )
+
+        p_by_month = {r['month_dt'].month: r for r in purchase_rows if r['month_dt']}
+        s_by_month = {r['month_dt'].month: r for r in sale_rows if r['month_dt']}
+
+        total_purchase = Decimal('0.00')
+        total_sales = Decimal('0.00')
+        total_profit = Decimal('0.00')
+        purchase_count = 0
+        sale_count = 0
         monthly_data = []
-        for month in range(1, 13):
-            month_purchases = purchases.filter(date__month=month)
-            month_sales = sales.filter(date__month=month)
-            
-            month_purchase = month_purchases.aggregate(
-                total=Sum('total_expense')
-            )['total'] or Decimal('0.00')
-            
-            month_sales_amount = month_sales.aggregate(
-                total=Sum('total_revenue')
-            )['total'] or Decimal('0.00')
-            
-            month_profit = month_sales.aggregate(
-                total=Sum('profit')
-            )['total'] or Decimal('0.00')
-            
+
+        for m in range(1, 13):
+            p_row = p_by_month.get(m)
+            s_row = s_by_month.get(m)
+            m_purchase = p_row['total'] if p_row else Decimal('0.00')
+            m_sales = s_row['total_sales'] if s_row else Decimal('0.00')
+            m_profit = s_row['total_profit'] if s_row else Decimal('0.00')
+            total_purchase += m_purchase
+            total_sales += m_sales
+            total_profit += m_profit
+            purchase_count += p_row['count'] if p_row else 0
+            sale_count += s_row['count'] if s_row else 0
             monthly_data.append({
-                'month': month,
-                'purchase_amount': month_purchase,
-                'sales_amount': month_sales_amount,
-                'profit': month_profit,
+                'month': m,
+                'purchase_amount': m_purchase,
+                'sales_amount': m_sales,
+                'profit': m_profit,
             })
-        
+
         return {
             'year': year,
             'total_purchase_amount': total_purchase,
             'total_sales_amount': total_sales,
             'total_profit': total_profit,
-            'purchase_count': purchases.count(),
-            'sale_count': sales.count(),
+            'purchase_count': purchase_count,
+            'sale_count': sale_count,
             'monthly_breakdown': monthly_data,
         }
-    
+
     @staticmethod
     def get_profit_by_purchase_type(user=None):
-        """Get profit breakdown by purchase type (boat, auction, bucket)"""
-        from django.db.models import Sum
-        
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        result = []
-        for ptype, label in PurchaseBatch.PURCHASE_TYPE_CHOICES:
-            # Get sales linked to batches of this purchase type
-            sales = Sale.objects.filter(tenant_filter, batch__purchase_type=ptype)
-            
-            total_revenue = sales.aggregate(
-                total=Sum('total_revenue')
-            )['total'] or Decimal('0.00')
-            
-            total_cost = sales.aggregate(
-                total=Sum('total_cost')
-            )['total'] or Decimal('0.00')
-            
-            profit = sales.aggregate(
-                total=Sum('profit')
-            )['total'] or Decimal('0.00')
-            
-            result.append({
+        """Get profit breakdown by purchase type (single GROUP BY query)."""
+        rows = (
+            DashboardManager._active_sales(user)
+            .values('batch__purchase_type')
+            .annotate(
+                total_revenue=Coalesce(Sum('total_revenue'), Decimal('0.00')),
+                total_cost=Coalesce(Sum('total_cost'), Decimal('0.00')),
+                profit=Coalesce(Sum('profit'), Decimal('0.00')),
+                sale_count=Count('id'),
+            )
+        )
+        by_type = {r['batch__purchase_type']: r for r in rows}
+        return [
+            {
                 'purchase_type': ptype,
                 'label': label,
-                'total_revenue': total_revenue,
-                'total_cost': total_cost,
-                'profit': profit,
-                'sale_count': sales.count(),
-            })
-        
-        return result
-    
+                'total_revenue': by_type[ptype]['total_revenue'] if ptype in by_type else Decimal('0.00'),
+                'total_cost': by_type[ptype]['total_cost'] if ptype in by_type else Decimal('0.00'),
+                'profit': by_type[ptype]['profit'] if ptype in by_type else Decimal('0.00'),
+                'sale_count': by_type[ptype]['sale_count'] if ptype in by_type else 0,
+            }
+            for ptype, label in PurchaseBatch.PURCHASE_TYPE_CHOICES
+        ]
+
     @staticmethod
     def get_profit_by_place(user=None):
-        """Get profit breakdown by place of buying"""
-        from django.db.models import Sum
-        
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        places = PurchaseBatch.objects.filter(tenant_filter).exclude(
-            place_of_buying__isnull=True
-        ).exclude(place_of_buying='').values('place_of_buying').distinct()
-        
-        result = []
-        for place_data in places:
-            place = place_data['place_of_buying']
-            sales = Sale.objects.filter(tenant_filter, batch__place_of_buying=place)
-            
-            total_revenue = sales.aggregate(
-                total=Sum('total_revenue')
-            )['total'] or Decimal('0.00')
-            
-            profit = sales.aggregate(
-                total=Sum('profit')
-            )['total'] or Decimal('0.00')
-            
-            result.append({
-                'place': place,
-                'total_revenue': total_revenue,
-                'profit': profit,
-                'sale_count': sales.count(),
-            })
-        
-        # Sort by profit descending
-        result.sort(key=lambda x: x['profit'], reverse=True)
-        return result
-    
+        """Get profit breakdown by place of buying (single GROUP BY query)."""
+        rows = (
+            DashboardManager._active_sales(user)
+            .exclude(batch__place_of_buying__isnull=True)
+            .exclude(batch__place_of_buying='')
+            .values('batch__place_of_buying')
+            .annotate(
+                total_revenue=Coalesce(Sum('total_revenue'), Decimal('0.00')),
+                profit=Coalesce(Sum('profit'), Decimal('0.00')),
+                sale_count=Count('id'),
+            )
+            .order_by('-profit')
+        )
+        return [
+            {
+                'place': r['batch__place_of_buying'],
+                'total_revenue': r['total_revenue'],
+                'profit': r['profit'],
+                'sale_count': r['sale_count'],
+            }
+            for r in rows
+        ]
+
     @staticmethod
     def get_profit_by_fisherman(user=None):
-        """Get profit breakdown by fisherman"""
-        from django.db.models import Sum
-        
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        suppliers = PurchaseBatch.objects.filter(tenant_filter).exclude(
-            supplier__isnull=True
-        ).values('supplier__id', 'supplier__name').distinct()
-        
-        result = []
-        for supp_data in suppliers:
-            supp_id = supp_data['supplier__id']
-            name = supp_data['supplier__name']
-            sales = Sale.objects.filter(tenant_filter, batch__supplier_id=supp_id)
-            
-            total_revenue = sales.aggregate(
-                total=Sum('total_revenue')
-            )['total'] or Decimal('0.00')
-            
-            profit = sales.aggregate(
-                total=Sum('profit')
-            )['total'] or Decimal('0.00')
-            
-            result.append({
-                'fisherman_name': name,
-                'total_revenue': total_revenue,
-                'profit': profit,
-                'sale_count': sales.count(),
-            })
-        
-        # Sort by profit descending
-        result.sort(key=lambda x: x['profit'], reverse=True)
-        return result
-    
+        """Get profit breakdown by fisherman/supplier (single GROUP BY query)."""
+        rows = (
+            DashboardManager._active_sales(user)
+            .exclude(batch__supplier__isnull=True)
+            .values('batch__supplier__id', 'batch__supplier__name')
+            .annotate(
+                total_revenue=Coalesce(Sum('total_revenue'), Decimal('0.00')),
+                profit=Coalesce(Sum('profit'), Decimal('0.00')),
+                sale_count=Count('id'),
+            )
+            .order_by('-profit')
+        )
+        return [
+            {
+                'fisherman_name': r['batch__supplier__name'],
+                'total_revenue': r['total_revenue'],
+                'profit': r['profit'],
+                'sale_count': r['sale_count'],
+            }
+            for r in rows
+        ]
+
     @staticmethod
     def get_profit_by_fish_type(user=None):
-        """Get profit breakdown by fish type"""
-        from django.db.models import Sum
-        
+        """Get profit breakdown by fish type (2 queries total, tenant-isolated)."""
         tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        # Get fish that belong to the tenant
-        fish_query = Fish.objects.all()
-        if user and not user.is_superuser and not user.is_platform_user:
-            if user.company_id:
-                fish_query = fish_query.filter(company=user.company)
-            else:
-                fish_query = fish_query.filter(tenant=user)
-        
+        fish_names = list(
+            Fish.objects.filter(tenant_filter, is_deleted=False).values_list('id', 'name')
+        )
+        sales_rows = (
+            DashboardManager._active_sales(user)
+            .filter(batch__fish__isnull=False)
+            .values('batch__fish_id')
+            .annotate(
+                total_revenue=Coalesce(Sum('total_revenue'), Decimal('0.00')),
+                profit=Coalesce(Sum('profit'), Decimal('0.00')),
+                sale_count=Count('id'),
+            )
+        )
+        by_fish = {r['batch__fish_id']: r for r in sales_rows}
         result = []
-        for fish in fish_query:
-            sales = Sale.objects.filter(tenant_filter, batch__fish=fish)
-            
-            total_revenue = sales.aggregate(
-                total=Sum('total_revenue')
-            )['total'] or Decimal('0.00')
-            
-            profit = sales.aggregate(
-                total=Sum('profit')
-            )['total'] or Decimal('0.00')
-            
+        for fid, fname in fish_names:
+            row = by_fish.get(fid)
             result.append({
-                'fish_name': fish.name,
-                'total_revenue': total_revenue,
-                'profit': profit,
-                'sale_count': sales.count(),
+                'fish_name': fname,
+                'total_revenue': row['total_revenue'] if row else Decimal('0.00'),
+                'profit': row['profit'] if row else Decimal('0.00'),
+                'sale_count': row['sale_count'] if row else 0,
             })
-        
-        # Sort by profit descending
         result.sort(key=lambda x: x['profit'], reverse=True)
         return result
-    
+
     @staticmethod
     def get_pending_payments(user=None):
-        """Get all pending payments summary"""
-        tenant_filter = DashboardManager._get_tenant_filter(user) if user else Q()
-        
-        # Pending to fishermen (purchase)
-        purchase_pending = PurchaseBatch.objects.filter(
-            tenant_filter,
+        """Get all pending payments summary."""
+        purchase_pending = DashboardManager._active_purchases(user).filter(
             pending_amount__gt=0
         ).aggregate(total=Sum('pending_amount'))['total'] or Decimal('0.00')
-        
-        # Pending from buyers (sales)
-        sales_pending = Sale.objects.filter(
-            tenant_filter,
+
+        sales_pending = DashboardManager._active_sales(user).filter(
             pending_amount__gt=0
         ).aggregate(total=Sum('pending_amount'))['total'] or Decimal('0.00')
-        
+
         return {
             'pending_to_fishermen': purchase_pending,
             'pending_from_buyers': sales_pending,

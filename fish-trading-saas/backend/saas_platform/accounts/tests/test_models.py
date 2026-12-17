@@ -58,13 +58,13 @@ class TestPlatformUserCreation:
         assert user.is_staff is True
 
     def test_superuser_gets_platform_operator_role(self):
-        """Superusers must be promoted to platform_operator role."""
+        """Superusers must be promoted to platform_superadmin role."""
         user = User.objects.create_superuser(
             username="su1",
             password="pass",
             email="su@test.com",
         )
-        assert user.role == "platform_operator"
+        assert user.role == "platform_superadmin"
         assert user.is_platform_user is True
 
 
@@ -107,7 +107,8 @@ class TestTenantUserCreation:
             password="pass",
             role="trader",
         )
-        assert user.role == "trader"
+        assert user.role == "staff"
+        assert "trading_and_sales" in user.permission_groups
 
     def test_store_role_accepted(self):
         user = User.objects.create_user(
@@ -115,7 +116,8 @@ class TestTenantUserCreation:
             password="pass",
             role="store",
         )
-        assert user.role == "store"
+        assert user.role == "staff"
+        assert "store_operations" in user.permission_groups
 
     def test_tenant_admin_is_staff(self):
         user = User.objects.create_user(
@@ -145,7 +147,8 @@ class TestLegacyRoleNormalization:
             password="pass",
             role="sales_staff",
         )
-        assert user.role == "trader"
+        assert user.role == "staff"
+        assert "trading_and_sales" in user.permission_groups
 
     def test_store_accounts_mapped_to_store(self):
         user = User.objects.create_user(
@@ -153,7 +156,8 @@ class TestLegacyRoleNormalization:
             password="pass",
             role="store_accounts",
         )
-        assert user.role == "store"
+        assert user.role == "staff"
+        assert "store_operations" in user.permission_groups
 
     def test_platform_super_admin_mapped_to_platform_operator(self):
         user = User.objects.create_user(
@@ -161,7 +165,7 @@ class TestLegacyRoleNormalization:
             password="pass",
             role="platform_super_admin",
         )
-        assert user.role == "platform_operator"
+        assert user.role == "platform_superadmin"
 
 
 # ---------------------------------------------------------------------------
@@ -207,11 +211,11 @@ class TestRoleProperties:
         assert user.is_platform_operator is True
 
     def test_role_level_hierarchy(self):
-        op = User.objects.create_user(username="hier1", password="pass", role="platform_operator")
-        ta = User.objects.create_user(username="hier2", password="pass", role="tenant_admin")
-        tr = User.objects.create_user(username="hier3", password="pass", role="trader")
-        st = User.objects.create_user(username="hier4", password="pass", role="store")
-        assert op.role_level > ta.role_level > tr.role_level > st.role_level
+        op = User.objects.create_user(username="hier1", password="pass", role="platform_superadmin")
+        ta = User.objects.create_user(username="hier2", password="pass", role="owner")
+        bm = User.objects.create_user(username="hier3", password="pass", role="branch_manager")
+        st = User.objects.create_user(username="hier4", password="pass", role="staff")
+        assert op.role_level > ta.role_level > bm.role_level > st.role_level
 
     def test_can_view_financials(self):
         ta = User.objects.create_user(username="fin1", password="pass", role="tenant_admin")

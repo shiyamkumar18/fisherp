@@ -27,7 +27,10 @@ from datetime import timedelta
 import secrets
 import string
 
-from saas_platform.accounts.permissions import IsPlatformOperator, CanUseImpersonation, IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import (
+    CanViewAuditLogs,
+    IsActivePlatformStaff,
+)
 from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier
@@ -40,7 +43,7 @@ class AuditLogListView(APIView):
     """
     List platform audit logs.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewAuditLogs]
     
     def get(self, request):
         page = int(request.query_params.get('page', 1))
@@ -83,7 +86,7 @@ class ImpersonationLogListView(APIView):
     """
     List impersonation logs.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewAuditLogs]
     
     def get(self, request):
         page = int(request.query_params.get('page', 1))
@@ -128,7 +131,7 @@ class PlatformActivityView(APIView):
     """
     View platform operator activity.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewAuditLogs]
     
     def get(self, request):
         operator_id = request.query_params.get('operator_id')
@@ -163,7 +166,7 @@ class SystemHealthView(APIView):
     """
     System health and monitoring metrics.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, IsActivePlatformStaff]
     
     def get(self, request):
         now = timezone.now()

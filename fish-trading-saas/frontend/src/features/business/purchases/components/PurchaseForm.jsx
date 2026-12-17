@@ -5,6 +5,7 @@ import { useFish } from "@/features/business/products/hooks/useFish";
 import { createPurchase } from "../service/purchaseService";
 import toast from "react-hot-toast";
 import { useNavigate } from "react-router-dom";
+import { formatINR } from "@/utils/currency";
 
 
 export default function PurchaseForm() {
@@ -131,7 +132,7 @@ export default function PurchaseForm() {
         </div>
       </div>
       <div className="font-semibold">Total Weight: {isNaN(totalWeight) ? 0 : totalWeight} kg</div>
-      <div className="font-semibold">Total Amount: ₹{isNaN(totalAmount) ? 0 : totalAmount}</div>
+      <div className="font-semibold">Total Amount: {formatINR(isNaN(totalAmount) ? 0 : totalAmount)}</div>
       {error && <div className="text-red-600">{error}</div>}
       <button
         type="submit"

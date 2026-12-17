@@ -11,11 +11,11 @@ export function ToastProvider({ children }) {
   }, []);
 
   const push = useCallback((toast) => {
-    const id = Date.now();
+    const id = Date.now() + Math.random();
     setToasts((prev) => [...prev, { id, variant: "default", ...toast }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3000);
+    }, 3200);
   }, []);
 
   const value = useMemo(() => ({ push }), [push]);
@@ -27,15 +27,15 @@ export function ToastProvider({ children }) {
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        className="fixed right-4 top-4 z-50 space-y-2"
+        className="fixed right-4 top-4 z-[70] space-y-2 max-w-sm"
       >
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`flex items-start gap-2 rounded-xl border px-4 py-3 shadow-md ${
+            className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium shadow-lg backdrop-blur-md ${
               toast.variant === "error"
-                ? "border-red-200 bg-red-50 text-red-700"
-                : "border-border bg-white text-textPrimary"
+                ? "border-danger/30 bg-surface text-danger"
+                : "border-gold/30 bg-surface text-textPrimary"
             }`}
           >
             <span className="flex-1">{toast.message}</span>
@@ -43,7 +43,7 @@ export function ToastProvider({ children }) {
               type="button"
               aria-label="Dismiss notification"
               onClick={() => dismiss(toast.id)}
-              className="ml-2 shrink-0 text-current opacity-60 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-current"
+              className="ml-2 shrink-0 text-current opacity-60 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold rounded"
             >
               <X size={14} aria-hidden="true" />
             </button>

@@ -51,3 +51,17 @@ export const impersonateTenantFromTicket = async (ticketId, reason) => {
   const res = await api.post(`/support/tickets/${ticketId}/impersonate/`, { reason });
   return res.data;
 };
+
+export const rebalanceSupportQueue = async (payload) => {
+  const res = await api.post("/support/tickets/rebalance_queue/", payload);
+  return res.data;
+};
+
+export const uploadTicketAttachment = async (ticketId, file) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await api.post(`/support/tickets/${ticketId}/upload_attachment/`, formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return res.data;
+};

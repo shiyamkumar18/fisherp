@@ -370,7 +370,7 @@ class Subscription(models.Model):
     last_payment_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     total_paid_till_date = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     price = models.DecimalField(max_digits=10, decimal_places=2, default=0, help_text="Current plan price")
-    currency = models.CharField(max_length=10, default="USD")
+    currency = models.CharField(max_length=10, default="INR")
     
     payment_method = models.CharField(max_length=50, blank=True, null=True, 
                                       help_text="e.g., Credit Card, Bank Transfer, UPI")

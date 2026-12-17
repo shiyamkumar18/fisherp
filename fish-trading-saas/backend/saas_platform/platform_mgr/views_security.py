@@ -5,12 +5,12 @@ from django.utils import timezone
 from datetime import timedelta
 from django.db.models import Count, Q
 
-from saas_platform.accounts.permissions import IsPlatformOperator
-from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog, LoginAttempt
+from saas_platform.accounts.permissions import CanAccessSecurityOperations
+from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog, LoginAttempt, get_client_ip
 from saas_platform.companies.models import Company
 
 class SecurityKPIView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanAccessSecurityOperations]
 
     def get(self, request):
         now = timezone.now()
@@ -45,7 +45,7 @@ class SecurityKPIView(APIView):
 
 
 class SecurityIncidentFeedView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanAccessSecurityOperations]
 
     def get(self, request):
         # Fetch actual high-risk audit logs
@@ -77,7 +77,7 @@ class SecurityIncidentFeedView(APIView):
                 "user": log.user.email if log.user else "Unknown",
                 "tenant": log.tenant.name if log.tenant else "Platform",
                 "ip_address": log.ip_address or "Unknown",
-                "location": "Determined by IP (Mocked)",
+                "location": "GeoIP unavailable",
                 "device": log.user_agent[:30] + "..." if log.user_agent else "Unknown",
                 "timestamp": log.timestamp,
                 "risk_score": risk_score,
@@ -91,11 +91,23 @@ class SecurityIncidentFeedView(APIView):
         log_id = request.data.get('id')
         
         if action == 'suspend_user':
-            log = AuditLog.objects.filter(id=log_id).first()
+            log = AuditLog.objects.filter(id=log_id).select_related('user').first()
             if log and log.user:
-                log.user.is_active = False
-                log.user.save(update_fields=['is_active'])
-                return Response({"status": "success", "message": f"User {log.user.email} suspended successfully."})
+                target = log.user
+                if target.id == request.user.id or target.is_superuser:
+                    return Response({"error": "Cannot suspend self or superuser account."}, status=403)
+                target.is_suspended = True
+                target.save(update_fields=['is_suspended'])
+                target.device_sessions.all().delete()
+                AuditLog.log_update(
+                    user=request.user,
+                    model_name='User',
+                    object_id=target.id,
+                    object_repr=f"Suspended {target.username} from Security Feed",
+                    changes={'is_suspended': True, 'incident_log_id': log_id},
+                    ip_address=get_client_ip(request),
+                )
+                return Response({"status": "success", "message": f"User {target.email} suspended."})
             return Response({"error": "User or log not found"}, status=404)
             
         if action in ['block_session', 'escalate']:
@@ -105,7 +117,7 @@ class SecurityIncidentFeedView(APIView):
 
 
 class LoginIntelligenceView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanAccessSecurityOperations]
 
     def get(self, request):
         now = timezone.now()
@@ -126,22 +138,17 @@ class LoginIntelligenceView(APIView):
                 "failed": failed
             })
             
-        # Mock Geo Distribution based on IPs
-        geo_distribution = [
-            {"country": "India", "percentage": 82},
-            {"country": "United States", "percentage": 12},
-            {"country": "Singapore", "percentage": 4},
-            {"country": "Other", "percentage": 2},
-        ]
-        
+        geo_distribution = []
+
         return Response({
             "trends": trends,
-            "geo_distribution": geo_distribution
+            "geo_distribution": geo_distribution,
+            "geo_unavailable": True,
         })
 
 
 class ImpersonationWarRoomView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanAccessSecurityOperations]
 
     def get(self, request):
         logs = ImpersonationLog.objects.select_related('platform_user', 'tenant').order_by('-start_time')[:30]

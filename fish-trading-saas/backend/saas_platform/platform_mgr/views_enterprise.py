@@ -1,10 +1,21 @@
 from rest_framework import permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from datetime import timedelta
+import calendar
 from django.db.models import Sum, Count, Q
 from django.utils import timezone
-from datetime import timedelta
-from saas_platform.accounts.permissions import IsPlatformOperator
+from saas_platform.accounts.permissions import (
+    CAP_SUPPORT_READ,
+    CAP_TENANT_READ,
+    CanAccessChurnInsights,
+    CanAccessCommandOverview,
+    CanReadOrManageBilling,
+    CanReadOrManageTenants,
+    CanViewFinanceAnalytics,
+    has_platform_capability,
+)
+from saas_platform.accounts.models_audit import AuditLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription
 from saas_platform.accounts.models_audit import AuditLog
@@ -12,58 +23,102 @@ from business.trading.models import PurchaseBatch, Sale
 from tenant_apps.organization.models import Branch, StaffProfile
 
 class RevenueAnalyticsView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanViewFinanceAnalytics]
 
     def get(self, request):
-        thirty_days_ago = timezone.now() - timedelta(days=30)
-        
-        # Calculate MRR
-        active_subs = Subscription.objects.filter(status='active')
+        from saas_platform.subscriptions.models import SubscriptionAddOnPurchase, SubscriptionTier
+
+        # Calculate MRR (null-safe on tier)
+        active_subs = Subscription.objects.filter(status='active').select_related('tier', 'company')
         base_mrr = active_subs.aggregate(total_mrr=Sum('tier__price_monthly'))['total_mrr'] or 0
-        from saas_platform.subscriptions.models import SubscriptionAddOnPurchase
         addon_mrr = SubscriptionAddOnPurchase.objects.filter(
             status='active',
             subscription__status='active'
         ).aggregate(total_addon=Sum('addon__price_monthly'))['total_addon'] or 0
         mrr = float(base_mrr) + float(addon_mrr)
         arr = mrr * 12
-        
-        # Real historical MRR computation based on active subscriptions created
+
+        # Real calendar-month historical MRR computation (last 6 months ending current month)
         now = timezone.now()
         mrr_growth = []
-        for i in range(5, -1, -1):
-            month_date = now - timedelta(days=30*i)
+        for offset in range(5, -1, -1):
+            year = now.year
+            month = now.month - offset
+            while month <= 0:
+                month += 12
+                year -= 1
+            last_day = calendar.monthrange(year, month)[1]
+            if offset == 0:
+                cutoff = now
+            else:
+                cutoff = now.replace(year=year, month=month, day=last_day, hour=23, minute=59, second=59)
+
             hist_base_mrr = Subscription.objects.filter(
                 status='active',
-                created_at__lte=month_date
+                created_at__lte=cutoff
             ).aggregate(total_mrr=Sum('tier__price_monthly'))['total_mrr'] or 0
-            
+
             hist_addon_mrr = SubscriptionAddOnPurchase.objects.filter(
                 status='active',
                 subscription__status='active',
-                subscription__created_at__lte=month_date
+                subscription__created_at__lte=cutoff
             ).aggregate(total_addon=Sum('addon__price_monthly'))['total_addon'] or 0
-            
+
             mrr_growth.append({
-                "name": month_date.strftime("%b"),
+                "name": cutoff.strftime("%b"),
                 "mrr": float(hist_base_mrr) + float(hist_addon_mrr)
             })
-        
+
         # Failed payments (using failed_payment_count)
         failed_payments = Subscription.objects.filter(failed_payment_count__gt=0).count()
         total_payments_attempted = Subscription.objects.filter(total_paid_till_date__gt=0).count() + failed_payments
-        payment_success_rate = 100
-        if total_payments_attempted > 0:
-            payment_success_rate = ((total_payments_attempted - failed_payments) / total_payments_attempted) * 100
-            
+
         payment_success_data = [
             {"name": "Successful", "value": total_payments_attempted - failed_payments},
             {"name": "Failed", "value": failed_payments}
         ]
 
-        # Revenue by Tier
-        revenue_by_tier = list(Subscription.objects.values('tier__name').annotate(revenue=Sum('total_paid_till_date')))
-        
+        # Revenue by Tier (null-safe)
+        raw_tiers = Subscription.objects.values('tier__name').annotate(
+            revenue=Sum('total_paid_till_date'),
+            active_mrr=Sum('tier__price_monthly', filter=Q(status='active')),
+            count=Count('id'),
+        )
+        revenue_by_tier = [
+            {
+                "tier__name": row['tier__name'] or "unassigned",
+                "revenue": float(row['revenue'] or 0),
+                "active_mrr": float(row['active_mrr'] or 0),
+                "count": row['count'],
+            }
+            for row in raw_tiers
+        ]
+
+        # Revenue by Geography (real Company country/state breakdown)
+        geo_rows = (
+            Subscription.objects.filter(company__isnull=False)
+            .values('company__country', 'company__state')
+            .annotate(
+                tenants=Count('company', distinct=True),
+                active_mrr=Sum('tier__price_monthly', filter=Q(status='active')),
+                total_revenue=Sum('total_paid_till_date'),
+            )
+            .order_by('-active_mrr', '-total_revenue')[:10]
+        )
+        revenue_by_geography = [
+            {
+                "region": (
+                    f"{row['company__state']}, {row['company__country'] or 'India'}"
+                    if row['company__state']
+                    else (row['company__country'] or "Unspecified")
+                ),
+                "tenants": row['tenants'],
+                "active_mrr": float(row['active_mrr'] or 0),
+                "revenue": float(row['total_revenue'] or 0),
+            }
+            for row in geo_rows
+        ]
+
         # Lifecycle Funnel
         status_counts = Subscription.objects.values('status').annotate(count=Count('id'))
         lifecycle_funnel = {item['status']: item['count'] for item in status_counts}
@@ -72,14 +127,15 @@ class RevenueAnalyticsView(APIView):
         sub_overview = {
             "active": active_subs.count(),
             "trials": Subscription.objects.filter(status='trial').count(),
-            "expiring_soon": Subscription.objects.filter(status='active', expiry_date__lte=timezone.now() + timedelta(days=7)).count(),
-            "cancelled": Subscription.objects.filter(status__in=['cancelled', 'churned']).count()
+            "expiring_soon": Subscription.objects.filter(status='active', expiry_date__lte=now + timedelta(days=7)).count(),
+            "cancelled": Subscription.objects.filter(status__in=['cancelled', 'churned']).count(),
+            "payment_failed": Subscription.objects.filter(Q(status='payment_failed') | Q(failed_payment_count__gt=0)).count(),
         }
 
         # Calculate churn rate properly
         total_tenants = Company.objects.count()
         expired_tenants = Subscription.objects.filter(
-            Q(status='expired') | Q(expiry_date__lt=timezone.now())
+            Q(status='expired') | Q(expiry_date__lt=now)
         ).values('company').distinct().count()
         churn_rate = (expired_tenants / total_tenants) * 100 if total_tenants > 0 else 0
 
@@ -91,38 +147,52 @@ class RevenueAnalyticsView(APIView):
             "churn_rate": round(churn_rate, 2),
             "failed_payments": failed_payments,
             "arpu": float(mrr) / active_subs.count() if active_subs.count() > 0 else 0,
-            "ltv": float(mrr) * 12, # Simplified LTV
+            "ltv": float(mrr) * 12,
         }
-        
+
+        tiers_meta = [
+            {"name": t.name, "price_monthly": float(t.price_monthly or 0)}
+            for t in SubscriptionTier.objects.filter(is_active=True).order_by('display_order', 'price_monthly')
+        ]
+
         return Response({
             "executive_kpis": executive_kpis,
             "charts": {
                 "mrr_growth": mrr_growth,
                 "revenue_by_tier": revenue_by_tier,
+                "revenue_by_geography": revenue_by_geography,
                 "payment_success": payment_success_data,
                 "lifecycle_funnel": lifecycle_funnel
             },
-            "subscription_overview": sub_overview
+            "subscription_overview": sub_overview,
+            "tiers": tiers_meta,
         })
 
 class FailedBillingQueueView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanReadOrManageBilling]
 
     def get(self, request):
         failed_subs = Subscription.objects.filter(
             Q(status='payment_failed') | Q(failed_payment_count__gt=0)
         ).select_related('company', 'tier')
-        
+
         data = []
         for sub in failed_subs:
+            failed_count = int(sub.failed_payment_count or 0)
             data.append({
                 "id": sub.id,
-                "subscription_id": sub.subscription_id,
-                "tenant_id": sub.company.id,
-                "tenant_name": sub.company.name,
-                "tier": sub.tier.name,
-                "amount_due": float(sub.tier.price_monthly),
-                "failed_attempts": sub.failed_payment_count,
+                "subscription_id": sub.subscription_id or f"SUB-{sub.id}",
+                "tenant_id": sub.company.id if sub.company else None,
+                "tenant_name": sub.company.name if sub.company else f"Subscription #{sub.id}",
+                "tier": sub.tier.name if sub.tier else "unassigned",
+                "amount_due": float(sub.tier.price_monthly) if sub.tier else 0.0,
+                "failed_attempts": failed_count,
+                "failure_reason": (
+                    f"{failed_count} consecutive failed payment attempt(s)"
+                    if failed_count > 0
+                    else "Payment failure status flagged on subscription"
+                ),
+                "risk_level": "High" if (failed_count >= 3 or sub.status == 'payment_failed') else "Medium",
                 "status": sub.status
             })
         return Response({"results": data})
@@ -136,35 +206,50 @@ class FailedBillingQueueView(APIView):
                 sub.failed_payment_count = 0
                 sub.status = 'active'
                 sub.save()
+                AuditLog.log_update(
+                    user=request.user,
+                    model_name='Subscription',
+                    object_id=sub.id,
+                    object_repr=f"Retry billing for {sub.company.name if sub.company else sub.id}",
+                    changes={'failed_payment_count': 0, 'status': 'active'},
+                    tenant=sub.company,
+                    ip_address=get_client_ip(request),
+                )
                 return Response({"message": "Payment retried successfully"})
             except Subscription.DoesNotExist:
                 return Response({"error": "Subscription not found"}, status=404)
         return Response({"error": "Invalid action"}, status=400)
 
 class TenantRevenueTableView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanViewFinanceAnalytics]
 
     def get(self, request):
-        subs = Subscription.objects.filter(status='active').select_related('company', 'tier')
-        
+        subs = Subscription.objects.filter(status__in=['active', 'trial', 'grace_period', 'payment_failed']).select_related('company', 'tier')
+
         data = []
         for sub in subs:
-            # Mock Health Score Calculation
-            health = 100 - (sub.failed_payment_count * 20)
+            if not sub.company:
+                continue
+            health = max(0, 100 - (int(sub.failed_payment_count or 0) * 20))
             risk_level = "Low"
             if health < 50:
                 risk_level = "High"
             elif health < 80:
                 risk_level = "Medium"
-                
+
+            mrr = float(sub.tier.price_monthly) if sub.tier else 0.0
             data.append({
                 "id": sub.id,
                 "tenant_id": sub.company.id,
                 "tenant_name": sub.company.name,
-                "subscription_id": sub.subscription_id,
-                "tier": sub.tier.name,
-                "mrr": float(sub.tier.price_monthly),
-                "arr": float(sub.tier.price_monthly) * 12,
+                "subscription_id": sub.subscription_id or f"SUB-{sub.id}",
+                "tier": sub.tier.name if sub.tier else "unassigned",
+                "mrr": mrr,
+                "arr": mrr * 12,
+                "total_paid": float(sub.total_paid_till_date or 0),
+                "billing_cycle": sub.billing_cycle,
+                "auto_renewal": bool(sub.auto_renewal),
+                "status": sub.status,
                 "health_score": health,
                 "risk_level": risk_level,
                 "renewal_date": sub.expiry_date
@@ -172,7 +257,7 @@ class TenantRevenueTableView(APIView):
         return Response({"results": data})
 
 class ChurnPredictionEngineView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanAccessChurnInsights]
 
     def get(self, request):
         subs = Subscription.objects.filter(status='active').select_related('company', 'tier')
@@ -206,7 +291,7 @@ class ChurnPredictionEngineView(APIView):
         return Response({"results": at_risk})
 
 class TenantIntelligenceView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanReadOrManageTenants]
 
     def get(self, request, tenant_id):
         try:
@@ -221,23 +306,33 @@ class TenantIntelligenceView(APIView):
         sales = Sale.objects.filter(company=tenant).count()
         
         # Get active subscription
-        sub = Subscription.objects.filter(company=tenant).order_by('-start_date').first()
+        sub = Subscription.objects.filter(company=tenant).select_related('tier').order_by('-start_date').first()
         sub_data = None
         if sub:
-            health_score = 100 - (sub.failed_payment_count * 20)
+            health_score = max(0, 100 - (int(sub.failed_payment_count or 0) * 20))
             risk_score = max(0, 100 - health_score)
-            outstanding_dues = float(sub.tier.price_monthly) * sub.failed_payment_count if sub.tier else 0
-            
+            mrr = float(sub.tier.price_monthly) if sub.tier else 0.0
+            outstanding_dues = mrr * int(sub.failed_payment_count or 0)
+
             sub_data = {
-                "id": sub.subscription_id,
-                "tier": sub.tier.name if sub.tier else "None",
+                "id": sub.id,
+                "subscription_id": sub.subscription_id or f"SUB-{sub.id}",
+                "tier": sub.tier.name if sub.tier else "unassigned",
                 "status": sub.status,
-                "mrr": float(sub.tier.price_monthly) if sub.tier else 0,
+                "billing_cycle": sub.billing_cycle,
+                "auto_renewal": bool(sub.auto_renewal),
+                "mrr": mrr,
                 "expiry": sub.expiry_date,
                 "health_score": health_score,
                 "risk_score": risk_score,
                 "outstanding_dues": outstanding_dues,
-                "failed_payments": sub.failed_payment_count
+                "failed_payments": sub.failed_payment_count,
+                "last_payment_date": sub.last_payment_date,
+                "last_payment_amount": float(sub.last_payment_amount or 0),
+                "total_paid_till_date": float(sub.total_paid_till_date or 0),
+                "billing_email": sub.billing_email or tenant.email,
+                "gstin": sub.gstin or tenant.gst_number,
+                "payment_method": sub.payment_method,
             }
             
         # Support History
@@ -265,15 +360,22 @@ class TenantIntelligenceView(APIView):
             "tenant": {
                 "id": tenant.id,
                 "name": tenant.name,
+                "email": tenant.email,
+                "phone": tenant.phone,
+                "gst_number": tenant.gst_number,
+                "country": tenant.country,
+                "state": tenant.state,
                 "created_at": tenant.created_at,
                 "is_active": tenant.is_active,
             },
             "metrics": {
                 "branches": branches,
                 "staff": staff,
+                "max_users": sub.tier.max_users if sub and sub.tier else None,
                 "purchases": purchases,
                 "sales": sales,
                 "storage_usage": f"{sub.storage_used_mb} MB" if sub and getattr(sub, 'storage_used_mb', None) else "0 MB",
+                "max_storage_gb": sub.tier.max_storage_gb if sub and sub.tier else None,
             },
             "subscription": sub_data,
             "support": support_intel,
@@ -281,18 +383,40 @@ class TenantIntelligenceView(APIView):
         })
 
 class GlobalSearchView(APIView):
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
-    
+    permission_classes = [permissions.IsAuthenticated, CanAccessCommandOverview]
+
     def get(self, request):
         query = request.query_params.get('q', '').strip()
         if len(query) < 2:
             return Response({"results": []})
-            
+
         results = []
-        
-        # Search Tenants
-        tenants = Company.objects.filter(name__icontains=query)[:5]
-        for t in tenants:
-            results.append({"type": "Tenant", "id": t.id, "name": t.name, "url": f"/admin/tenants/{t.id}"})
-                
+
+        if has_platform_capability(request.user, CAP_TENANT_READ):
+            tenants = Company.objects.filter(
+                Q(name__icontains=query) | Q(slug__icontains=query)
+            )[:5]
+            for t in tenants:
+                results.append({
+                    "type": "Tenant",
+                    "id": t.id,
+                    "name": t.name,
+                    "subtitle": f"@{t.slug}",
+                    "url": "/admin/companies",
+                })
+
+        if has_platform_capability(request.user, CAP_SUPPORT_READ):
+            from saas_platform.support.models import SupportTicket
+            tickets = SupportTicket.objects.filter(
+                Q(ticket_number__icontains=query) | Q(subject__icontains=query)
+            ).select_related('tenant')[:5]
+            for tk in tickets:
+                results.append({
+                    "type": "Ticket",
+                    "id": tk.id,
+                    "name": f"{tk.ticket_number} — {tk.subject}",
+                    "subtitle": tk.tenant.name if tk.tenant else "Platform",
+                    "url": "/admin/support",
+                })
+
         return Response({"results": results})

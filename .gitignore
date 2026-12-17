@@ -59,3 +59,13 @@ docs/local_demo_credentials.txt
 .blackbox/
 appendonlydir/
 fish-trading-saas/backend/appendonlydir/
+
+# CI & test artifacts
+test-results/
+quality-reports/
+security-reports/
+perf-reports/
+nightly-reports/
+coverage.xml
+.coverage
+trivy-results.sarif

@@ -1,7 +1,7 @@
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from saas_platform.accounts.permissions import IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import CanViewBillingOrFinance
 from saas_platform.accounts.models_audit import AuditLog, get_client_ip
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier
 
@@ -10,7 +10,7 @@ class SubscriptionTierManagementView(APIView):
     """
     Manage subscription tiers (CRUD).
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewBillingOrFinance]
     
     def get(self, request):
         """List all tiers"""
@@ -84,7 +84,7 @@ class SubscriptionTierDetailView(APIView):
     """
     Manage individual subscription tier.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewBillingOrFinance]
     
     def get(self, request, tier_id):
         try:

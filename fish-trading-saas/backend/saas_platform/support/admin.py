@@ -1,3 +1,1 @@
-from django.contrib import admin
-
-# Register your models here.
+# Support admin registrations are managed in custom platform views.

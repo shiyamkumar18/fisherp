@@ -1,4 +1,5 @@
 import { useLedger } from "../hooks/usePayments";
+import { formatINR } from "@/utils/currency";
 
 export default function LedgerTable({ params }) {
   const { data, isLoading, isError, error } = useLedger(params);
@@ -30,9 +31,9 @@ export default function LedgerTable({ params }) {
                   "px-2 py-1 border font-mono " +
                   (entry.type === "Sale" ? "text-green-700" : "text-red-700")
                 }>
-                  {entry.type === "Sale" ? "+" : "-"}{Number(entry.amount).toLocaleString()}
+                  {entry.type === "Sale" ? "+" : "-"}{formatINR(entry.amount)}
                 </td>
-                <td className="px-2 py-1 border font-mono">{Number(entry.balance).toLocaleString()}</td>
+                <td className="px-2 py-1 border font-mono">{formatINR(entry.balance)}</td>
               </tr>
             ))}
           </tbody>

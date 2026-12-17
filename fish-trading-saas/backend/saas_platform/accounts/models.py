@@ -6,78 +6,123 @@ from django.contrib.auth.hashers import check_password, make_password
 from django.utils import timezone
 import uuid
 
-# Canonical role choices for SaaS RBAC
+# Canonical role choices for simplified 3-layer SaaS RBAC
 ROLE_CHOICES = [
-    ('platform_operator', 'Platform Operator'),
-    ('platform_devops', 'DevOps Engineer'),
-    ('platform_finance', 'Finance Manager (Platform)'),
-    ('platform_billing', 'Billing Admin'),
-    ('platform_support_manager', 'Support Manager'),
-    ('platform_customer_success', 'Customer Success'),
-    ('platform_sales_manager', 'Sales Manager (Platform)'),
-    ('platform_onboarding', 'Onboarding Specialist'),
-    ('platform_support_l2', 'Support L2'),
-    ('platform_support_l1', 'Support L1'),
+    # Standard Platform Roles (5)
+    ('platform_superadmin', 'Platform Superadmin'),
+    ('platform_operations', 'Platform Operations'),
     ('platform_support', 'Platform Support'),
-    ('tenant_admin', 'Tenant Admin'),
-    ('accountant', 'Accountant'),
+    ('platform_finance', 'Platform Finance'),
+    ('platform_devops', 'Platform DevOps'),
+    # Standard Tenant Roles (8)
+    ('owner', 'Owner'),
+    ('organization_admin', 'Organization Admin'),
     ('finance_manager', 'Finance Manager'),
-    ('purchase_manager', 'Purchase Manager'),
-    ('sales_staff', 'Sales Staff'),
-    ('inventory_manager', 'Inventory Manager'),
-    ('auction_manager', 'Auction Manager'),
+    ('accountant', 'Accountant'),
+    ('operations_manager', 'Operations Manager'),
     ('branch_manager', 'Branch Manager'),
-    ('supervisor', 'Supervisor'),
-    ('trader', 'Trader'),
-    ('store', 'Store / Inventory'),
     ('staff', 'Staff'),
     ('viewer', 'Viewer'),
 ]
 
 # Role hierarchy (higher number = more authority)
 ROLE_HIERARCHY = {
-    'platform_operator': 25,
-    'platform_devops': 24,
-    'platform_finance': 23,
-    'platform_sales_manager': 22,
-    'platform_support_manager': 21,
-    'platform_customer_success': 20,
-    'platform_billing': 19,
-    'platform_onboarding': 18,
-    'platform_support_l2': 17,
-    'platform_support_l1': 16,
-    'platform_support': 15,
-    'tenant_admin': 13,
-    'branch_manager': 12,
+    'platform_superadmin': 25,
+    'platform_devops': 22,
+    'platform_operations': 21,
+    'platform_finance': 20,
+    'platform_support': 18,
+    # Tenant hierarchy
+    'owner': 14,
+    'organization_admin': 13,
     'finance_manager': 11,
     'accountant': 10,
-    'purchase_manager': 9,
-    'auction_manager': 8,
+    'operations_manager': 9,
+    'branch_manager': 8,
+    'staff': 3,
+    'viewer': 1,
+    # Legacy aliases retained in hierarchy map for compatibility
+    'platform_operator': 25,
+    'platform_super_admin': 25,
+    'platform_sales_manager': 21,
+    'platform_support_manager': 21,
+    'platform_customer_success': 21,
+    'platform_onboarding': 21,
+    'platform_billing': 20,
+    'platform_support_l2': 18,
+    'platform_support_l1': 18,
+    'tenant_admin': 13,
+    'purchase_manager': 7,
+    'auction_manager': 7,
     'inventory_manager': 7,
     'supervisor': 6,
-    'sales_staff': 5,
+    'sales_staff': 4,
     'trader': 4,
     'store': 3,
-    'staff': 2,
-    'viewer': 1,
 }
 
 PLATFORM_ROLES = {
-    'platform_operator', 'platform_support', 'platform_devops', 'platform_finance',
-    'platform_billing', 'platform_support_manager', 'platform_customer_success',
-    'platform_sales_manager', 'platform_onboarding', 'platform_support_l2', 'platform_support_l1'
+    'platform_superadmin',
+    'platform_operations',
+    'platform_support',
+    'platform_finance',
+    'platform_devops',
+}
+LEGACY_PLATFORM_ROLES = {
+    'platform_operator',
+    'platform_super_admin',
+    'platform_maintainer',
+    'platform_billing',
+    'platform_support_manager',
+    'platform_customer_success',
+    'platform_sales_manager',
+    'platform_onboarding',
+    'platform_support_l2',
+    'platform_support_l1',
 }
 TENANT_ROLES = {
-    'tenant_admin', 'branch_manager', 'finance_manager', 'accountant',
-    'purchase_manager', 'auction_manager', 'inventory_manager',
-    'supervisor', 'sales_staff', 'trader', 'store', 'staff', 'viewer'
+    'owner',
+    'organization_admin',
+    'finance_manager',
+    'accountant',
+    'operations_manager',
+    'branch_manager',
+    'staff',
+    'viewer',
+}
+LEGACY_TENANT_ROLES = {
+    'tenant_admin',
+    'purchase_manager',
+    'auction_manager',
+    'inventory_manager',
+    'supervisor',
+    'sales_staff',
+    'trader',
+    'store',
+    'store_accounts',
 }
 
-# Backward-compatibility map for older role values still present in data/code paths.
+# Canonical mapping from older role values to simplified core role.
 LEGACY_ROLE_MAP = {
-    'platform_super_admin': 'platform_operator',
-    'sales_staff': 'trader',
-    'store_accounts': 'store',
+    'platform_operator': 'platform_superadmin',
+    'platform_super_admin': 'platform_superadmin',
+    'platform_maintainer': 'platform_superadmin',
+    'platform_support_manager': 'platform_operations',
+    'platform_customer_success': 'platform_operations',
+    'platform_sales_manager': 'platform_operations',
+    'platform_onboarding': 'platform_operations',
+    'platform_support_l2': 'platform_support',
+    'platform_support_l1': 'platform_support',
+    'platform_billing': 'platform_finance',
+    'tenant_admin': 'organization_admin',
+    'purchase_manager': 'staff',
+    'inventory_manager': 'staff',
+    'auction_manager': 'staff',
+    'supervisor': 'staff',
+    'sales_staff': 'staff',
+    'trader': 'staff',
+    'store': 'staff',
+    'store_accounts': 'staff',
 }
 
 # PostgreSQL User model with roles
@@ -85,8 +130,24 @@ class User(AbstractUser):
     phone = models.CharField(max_length=20, blank=True)
     # Backward-compatible tenant key used across legacy API responses/tests.
     schema_name = models.CharField(max_length=63, blank=True, null=True)
-    role = models.CharField(max_length=30, choices=ROLE_CHOICES, default='tenant_admin')
-    
+    role = models.CharField(max_length=30, choices=ROLE_CHOICES, default='owner')
+    legacy_role = models.CharField(max_length=30, blank=True, null=True, help_text="Original pre-migration role snapshot")
+    permission_groups = models.JSONField(default=list, blank=True, help_text="Assigned permission group keys")
+    scope_type = models.CharField(
+        max_length=20,
+        choices=[('platform', 'Platform'), ('organization', 'Organization'), ('branch', 'Branch')],
+        default='organization',
+        help_text="Authorization boundary scope",
+        db_index=True,
+    )
+    assigned_branches = models.ManyToManyField(
+        'organization.Branch',
+        blank=True,
+        related_name='assigned_users',
+        help_text="Branches this user is authorized to operate within when branch-scoped",
+    )
+    token_version = models.PositiveIntegerField(default=1, help_text="Incremented on sensitive auth/role changes to revoke active JWTs")
+
     # Company/Tenant relationship
     company = models.ForeignKey(
         'companies.Company',
@@ -99,7 +160,7 @@ class User(AbstractUser):
     )
     tenant_role = models.ForeignKey('permissions.TenantRole', null=True, blank=True, on_delete=models.SET_NULL, related_name='users', help_text='Assigned role within tenant')
     
-    # Platform flag - explicit for queries/JWT (CRITICAL for SaaS)
+    # Platform flag - real DB column synced in save() for SQL queries & JWT
     is_platform_user = models.BooleanField(
         default=False,
         help_text="Platform-level user (not tenant-bound)",
@@ -158,25 +219,61 @@ class User(AbstractUser):
     
     def save(self, *args, **kwargs):
         """
-        Normalize role and enforce platform-vs-tenant separation rules.
+        Normalize legacy/canonical roles, compose permission groups, and enforce platform-vs-tenant separation rules.
         """
-        self.role = LEGACY_ROLE_MAP.get(self.role, self.role)
+        from saas_platform.permissions.registry import (
+            LEGACY_PLATFORM_ROLE_MAP,
+            LEGACY_TENANT_ROLE_MAP,
+            STANDARD_PLATFORM_ROLES,
+            STANDARD_TENANT_ROLES,
+        )
+
+        raw_role = self.role
+        if raw_role in (LEGACY_PLATFORM_ROLES | LEGACY_TENANT_ROLE_MAP.keys()) and raw_role not in (PLATFORM_ROLES | TENANT_ROLES):
+            if not self.legacy_role:
+                self.legacy_role = raw_role
+
+        if raw_role in LEGACY_PLATFORM_ROLE_MAP:
+            canonical_role, mapped_groups = LEGACY_PLATFORM_ROLE_MAP[raw_role]
+            self.role = canonical_role
+            if not self.permission_groups and mapped_groups:
+                self.permission_groups = list(mapped_groups)
+        elif raw_role in LEGACY_TENANT_ROLE_MAP:
+            if raw_role == 'tenant_admin':
+                if self.company and self.pk and getattr(self.company, 'admin_id', None) == self.pk:
+                    self.role = 'owner'
+                elif self._state.adding and (not self.company_id or not getattr(self.company, 'admin_id', None)):
+                    self.role = 'owner'
+                else:
+                    self.role = 'organization_admin'
+            else:
+                canonical_role, mapped_groups = LEGACY_TENANT_ROLE_MAP[raw_role]
+                self.role = canonical_role
+                if not self.permission_groups and mapped_groups:
+                    self.permission_groups = list(mapped_groups)
 
         # Superusers are platform-level by definition.
         if self.is_superuser and self.role not in PLATFORM_ROLES:
-            self.role = 'platform_operator'
+            self.role = 'platform_superadmin'
 
+        link_company_admin = False
         if self.role in PLATFORM_ROLES:
             # Platform users are global and must not be bound to a tenant.
             self.is_platform_user = True
             self.company = None
+            self.scope_type = 'platform'
             if not self.schema_name:
                 self.schema_name = 'public'
+            if not self.permission_groups:
+                default_groups = STANDARD_PLATFORM_ROLES[self.role].get('default_groups', ())
+                if default_groups:
+                    self.permission_groups = list(default_groups)
         elif self.role in TENANT_ROLES:
             self.is_platform_user = False
+            if self.scope_type == 'platform' or not self.scope_type:
+                self.scope_type = STANDARD_TENANT_ROLES[self.role].get('default_scope', 'organization')
             # Tenant users must be linked to a company.
             if not self.company_id:
-                # Compatibility bridge: if legacy code provides schema_name, derive company from it.
                 if self.schema_name:
                     from saas_platform.companies.models import Company
                     company, _ = Company.objects.get_or_create(
@@ -187,7 +284,6 @@ class User(AbstractUser):
                         }
                     )
                     self.company = company
-                # Enforce strictly for new records without company/schema context.
                 elif self._state.adding:
                     from saas_platform.companies.models import Company
                     from django.utils.text import slugify
@@ -205,36 +301,70 @@ class User(AbstractUser):
                     self.company = company
             elif self.company and self.company.slug:
                 self.schema_name = self.company.slug
+
+            if self.role == 'owner' and self.company_id and getattr(self.company, 'admin_id', None) is None:
+                link_company_admin = True
         else:
             raise ValidationError(f"Unsupported role: {self.role}")
 
         # Only admin-portal roles should get Django admin access.
         self.is_staff = bool(
-            self.is_superuser or self.role in {'platform_operator', 'platform_support', 'tenant_admin'}
+            self.is_superuser
+            or self.role in {'platform_superadmin', 'platform_support', 'platform_operations', 'owner', 'organization_admin'}
         )
-        
+
+        # Ensure updated computed fields persist if caller used update_fields.
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            uf = set(update_fields)
+            uf.update({'role', 'is_platform_user', 'scope_type', 'is_staff'})
+            if self.legacy_role:
+                uf.add('legacy_role')
+            kwargs['update_fields'] = list(uf)
+
         super().save(*args, **kwargs)
-    
+
+        if link_company_admin and self.company_id:
+            from saas_platform.companies.models import Company
+            Company.objects.filter(pk=self.company_id, admin__isnull=True).update(admin=self)
+
+    def revoke_sessions(self):
+        """Revoke all active JWT refresh tokens, access tokens (via token_version), and DeviceSessions."""
+        User.objects.filter(pk=self.pk).update(token_version=models.F('token_version') + 1)
+        self.token_version = (self.token_version or 1) + 1
+        self.device_sessions.all().delete()
+        try:
+            from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+            for tok in OutstandingToken.objects.filter(user_id=self.pk):
+                BlacklistedToken.objects.get_or_create(token=tok)
+        except Exception:
+            pass
+
     @property
     def is_platform_super_admin(self):
-        """Legacy compatibility alias: superuser implies platform super admin."""
-        return self.is_superuser
-    
+        return self.is_superuser or self.role == 'platform_superadmin'
+
+    @property
+    def is_platform_superadmin(self):
+        return self.is_superuser or self.role == 'platform_superadmin'
+
     @property
     def is_platform_operator(self):
-        """Platform Operator: SaaS-level management."""
-        return self.role == 'platform_operator'
+        """Legacy compatibility alias for platform_superadmin."""
+        return self.role == 'platform_superadmin'
+
+    @property
+    def is_platform_operations(self):
+        return self.role == 'platform_operations'
 
     @property
     def is_platform_support(self):
-        """Platform Support: cross-tenant support with limited operational rights."""
         return self.role == 'platform_support'
-    
+
     @property
     def is_platform_maintainer(self):
-        """Platform Maintainer: Superuser for platform-wide access"""
-        return self.is_superuser
-    
+        return self.is_superuser or self.role == 'platform_superadmin'
+
     @property
     def is_platform_devops(self):
         return self.role == 'platform_devops'
@@ -245,101 +375,114 @@ class User(AbstractUser):
 
     @property
     def is_platform_billing(self):
-        return self.role == 'platform_billing'
+        return self.role == 'platform_finance' and 'billing' in (self.permission_groups or [])
 
     @property
     def is_platform_support_l1(self):
-        return self.role == 'platform_support_l1'
+        return self.role == 'platform_support' and 'support_l1' in (self.permission_groups or [])
 
     @property
     def is_platform_support_l2(self):
-        return self.role == 'platform_support_l2'
+        return self.role == 'platform_support' and 'support_l2' in (self.permission_groups or [])
 
     @property
     def is_platform_support_manager(self):
-        return self.role == 'platform_support_manager'
+        return self.role == 'platform_operations' and 'support_management' in (self.permission_groups or [])
 
     @property
     def is_platform_customer_success(self):
-        return self.role == 'platform_customer_success'
+        return self.role == 'platform_operations' and 'customer_success' in (self.permission_groups or [])
 
     @property
     def is_platform_sales_manager(self):
-        return self.role == 'platform_sales_manager'
+        return self.role == 'platform_operations' and 'sales' in (self.permission_groups or [])
 
     @property
     def is_platform_onboarding(self):
-        return self.role == 'platform_onboarding'
-    
-    @property
-    def is_platform_user(self):  # noqa: F811
-        """Backward-compatible platform flag backed by the model field."""
-        return self.__dict__.get('is_platform_user', False) or self.is_superuser or self.role in PLATFORM_ROLES
+        return self.role == 'platform_operations' and 'onboarding' in (self.permission_groups or [])
 
-    @is_platform_user.setter
-    def is_platform_user(self, value):
-        self.__dict__['is_platform_user'] = bool(value)
-    
+    @property
+    def is_owner(self):
+        return self.role == 'owner' or getattr(self, '_impersonating', False)
+
+    @property
+    def is_organization_admin(self):
+        return self.role in {'owner', 'organization_admin'} or getattr(self, '_impersonating', False)
+
     @property
     def is_tenant_admin(self):
-        """Tenant Admin: Full access within own tenant"""
-        return self.role == 'tenant_admin' or getattr(self, '_impersonating', False)
-    
+        """Tenant Admin: Owner or Organization Admin within own tenant."""
+        return self.role in {'owner', 'organization_admin'} or getattr(self, '_impersonating', False)
+
+    @property
+    def is_finance_manager(self):
+        return self.role == 'finance_manager' or getattr(self, '_impersonating', False)
+
     @property
     def is_accountant(self):
-        """Accountant: Financial authority within tenant"""
-        return self.role == 'accountant' or getattr(self, '_impersonating', False)
+        """Accountant or Finance Manager: Financial authority within tenant."""
+        return self.role in {'accountant', 'finance_manager'} or getattr(self, '_impersonating', False)
+
+    @property
+    def is_operations_manager(self):
+        return self.role == 'operations_manager' or getattr(self, '_impersonating', False)
+
+    @property
+    def is_branch_manager(self):
+        return self.role == 'branch_manager' or getattr(self, '_impersonating', False)
 
     @property
     def is_trader(self):
-        """Trader: Sales operations within tenant."""
-        return self.role == 'trader' or getattr(self, '_impersonating', False)
+        """Trader: Dedicated sales-side operations within tenant (or impersonating)."""
+        if getattr(self, '_impersonating', False):
+            return True
+        return self.role == 'staff' and 'trading_and_sales' in (self.permission_groups or [])
 
     @property
     def is_store(self):
-        """Store: Inventory/purchase operations within tenant."""
-        return self.role == 'store' or getattr(self, '_impersonating', False)
-        
+        """Store: Dedicated inventory/purchase operations within tenant."""
+        if getattr(self, '_impersonating', False):
+            return True
+        return self.role == 'staff' and bool(
+            {'store_operations', 'purchase_management', 'inventory_management'} & set(self.permission_groups or [])
+        )
+
     @property
     def is_sales_staff(self):
-        """Backward compatibility alias for legacy code paths."""
         return self.is_trader or getattr(self, '_impersonating', False)
-        
+
     @property
     def is_store_accounts(self):
-        """Backward compatibility alias for legacy code paths."""
         return self.is_store or getattr(self, '_impersonating', False)
-    
+
     @property
     def is_tenant_user(self):
-        """Check if user belongs to a tenant (not platform operator)"""
-        return self.role in TENANT_ROLES or getattr(self, '_impersonating', False)
-    
+        """Check if user belongs to a tenant (not platform user)."""
+        return (self.role in TENANT_ROLES and not self.is_platform_user) or getattr(self, '_impersonating', False)
+
     @property
     def role_level(self):
-        """Get role hierarchy level"""
+        """Get role hierarchy level."""
         return ROLE_HIERARCHY.get(self.role, 0)
-    
+
     def can_access_tenant_data(self, tenant):
-        """Check if user can access a specific tenant's data"""
-        # Platform operators can only access via impersonation
-        if self.is_platform_operator:
+        """Check if user can access a specific tenant's data."""
+        if self.is_platform_user and not getattr(self, '_impersonating', False):
             return False
-        # Tenant users can only access their own tenant
         if self.is_tenant_user:
             return self.id == tenant.id or (self.company and self.company.id == tenant.company_id)
         return False
-    
+
     def can_view_financials(self):
-        """Check if user can view financial data (profit, margins)"""
-        return self.is_tenant_admin or self.is_accountant
-    
+        """Check if user can view financial data (profit, margins)."""
+        return self.is_tenant_admin or self.is_accountant or self.is_finance_manager
+
     def can_manage_users(self):
-        """Check if user can manage tenant users"""
+        """Check if user can manage tenant users."""
         return self.is_tenant_admin
-    
+
     def can_delete_records(self):
-        """Check if user can delete financial records"""
+        """Check if user can delete financial records."""
         return self.is_tenant_admin
 
 
@@ -404,6 +547,7 @@ class PlatformStaffInvite(models.Model):
 
     email = models.EmailField(unique=True)
     role = models.CharField(max_length=30, choices=ROLE_CHOICES)
+    permission_groups = models.JSONField(default=list, blank=True)
     department = models.CharField(max_length=100, blank=True, null=True)
     token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
@@ -417,6 +561,85 @@ class PlatformStaffInvite(models.Model):
 
     def __str__(self):
         return f"{self.email} - {self.role} ({self.status})"
+
+    def is_expired(self):
+        return timezone.now() >= self.expires_at
+
+    def is_valid(self):
+        return self.status == 'pending' and not self.is_expired()
+
+
+class TenantStaffInvite(models.Model):
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('accepted', 'Accepted'),
+        ('revoked', 'Revoked'),
+        ('expired', 'Expired'),
+    ]
+
+    company = models.ForeignKey(
+        'companies.Company',
+        on_delete=models.CASCADE,
+        related_name='staff_invites',
+    )
+    email = models.EmailField(db_index=True)
+    first_name = models.CharField(max_length=150, blank=True)
+    last_name = models.CharField(max_length=150, blank=True)
+    role = models.CharField(max_length=30, choices=ROLE_CHOICES, default='staff')
+    permission_groups = models.JSONField(default=list, blank=True)
+    scope_type = models.CharField(
+        max_length=20,
+        choices=[('organization', 'Organization'), ('branch', 'Branch')],
+        default='organization',
+    )
+    assigned_branches = models.ManyToManyField(
+        'organization.Branch',
+        blank=True,
+        related_name='pending_invites',
+    )
+    department = models.ForeignKey(
+        'organization.OrganizationDepartment',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='staff_invites',
+    )
+    organization_role = models.ForeignKey(
+        'organization.OrganizationRole',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='staff_invites',
+    )
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
+    invited_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='sent_tenant_invites',
+    )
+    accepted_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='accepted_tenant_invites',
+    )
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['company', 'status']),
+            models.Index(fields=['email', 'status']),
+        ]
+
+    def __str__(self):
+        return f"{self.email} @ {self.company.slug} - {self.role} ({self.status})"
 
     def is_expired(self):
         return timezone.now() >= self.expires_at

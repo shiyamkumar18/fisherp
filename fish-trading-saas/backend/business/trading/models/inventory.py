@@ -50,6 +50,9 @@ class Inventory(models.Model):
     company = models.ForeignKey('companies.Company', on_delete=models.CASCADE,
                                 related_name='inventory_records', db_index=True,
                                 help_text="Company this inventory belongs to")
+    branch = models.ForeignKey('organization.Branch', on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='inventories', db_index=True,
+                               help_text="Branch holding this inventory")
     created_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='created_inventories', help_text="User who created this record")
     updated_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
@@ -67,6 +70,11 @@ class Inventory(models.Model):
             models.Index(fields=['tenant', 'expiry_date']),
             models.Index(fields=['company', 'status']),
             models.Index(fields=['company', 'expiry_date']),
+            models.Index(
+                fields=['company', 'status', 'expiry_date'],
+                name='inv_comp_stat_exp_idx',
+                condition=models.Q(is_deleted=False),
+            ),
         ]
 
     def __str__(self):

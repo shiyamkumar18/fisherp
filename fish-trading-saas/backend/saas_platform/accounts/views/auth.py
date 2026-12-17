@@ -136,6 +136,12 @@ def _complete_otp_login(user, request):
             status=status.HTTP_401_UNAUTHORIZED
         )
 
+    if getattr(user, 'is_suspended', False):
+        return None, Response(
+            {'error': 'Account has been suspended. Contact your administrator.'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
     if not user.is_superuser and not user.is_platform_maintainer and not user.is_platform_user:
         subscription = get_subscription_for_user(user)
         if subscription and not subscription.is_active():
@@ -360,6 +366,12 @@ class UserLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED
             )
 
+        if getattr(user, 'is_suspended', False):
+            return Response(
+                {'error': 'Account has been suspended. Please contact your administrator.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         if not user.is_superuser and not user.is_platform_maintainer and not user.is_platform_user:
             subscription = get_subscription_for_user(user)
             if subscription and not subscription.is_active():
@@ -520,6 +532,12 @@ class TenantLoginView(APIView):
             return Response(
                 {'error': 'Account is not active. Please verify your email.'},
                 status=status.HTTP_401_UNAUTHORIZED
+            )
+
+        if getattr(user, 'is_suspended', False):
+            return Response(
+                {'error': 'Account has been suspended. Please contact your administrator.'},
+                status=status.HTTP_403_FORBIDDEN
             )
 
         if not user.is_superuser and not user.is_platform_maintainer:
@@ -736,6 +754,12 @@ class UnifiedLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED
             )
 
+        if getattr(user, 'is_suspended', False):
+            return Response(
+                {'error': 'Account has been suspended. Please contact your administrator.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         is_platform_user = user.is_platform_user or user.is_platform_maintainer
 
         if company:
@@ -901,6 +925,12 @@ class PlatformLoginView(APIView):
             return Response(
                 {'error': 'Account is not active.'},
                 status=status.HTTP_401_UNAUTHORIZED
+            )
+
+        if getattr(user, 'is_suspended', False):
+            return Response(
+                {'error': 'Account has been suspended. Please contact your administrator.'},
+                status=status.HTTP_403_FORBIDDEN
             )
 
         clear_failed_login(email)

@@ -1,70 +1,103 @@
 import React, { useState } from 'react';
-import { AlertTriangle, MessageSquare, ShieldAlert, Sparkles, Send } from 'lucide-react';
-import { useToast } from "@/components/shared/toast-provider";
+import { AlertTriangle, MessageSquare, Send, ShieldCheck, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
 
 export function ChurnPrediction({ churnRisk = [], onRetentionAction }) {
-  const { push: toast } = useToast();
-  const [actionLoading, setActionLoading] = useState(null); // 'contact', 'discount', etc.
+  const [actionLoading, setActionLoading] = useState(null);
 
-  const handleAction = (actionName, tenantName, label, tenantId) => {
+  const handleAction = async (actionName, tenantName, tenantId) => {
     setActionLoading(`${tenantName}-${actionName}`);
-    setTimeout(() => {
-      setActionLoading(null);
+    try {
       if (onRetentionAction) {
-        onRetentionAction(actionName, tenantName, tenantId);
+        await onRetentionAction(actionName, tenantName, tenantId);
       }
-    }, 1000);
+    } finally {
+      setActionLoading(null);
+    }
   };
 
   return (
-    <div className="bg-[#121215] border border-white/10 rounded-2xl overflow-hidden shadow-2xl flex flex-col h-full">
-      <div className="p-5 border-b border-white/5 bg-[#18181c]">
-        <h3 className="text-base font-bold text-white flex items-center gap-2">
-          <Sparkles size={18} className="text-amber-400" /> Subscription Risk Indicators
-        </h3>
-        <p className="text-xs text-slate-400 mt-1">Risk scores and reasons based on subscription payment and renewal data.</p>
+    <div className="bg-adminCard border border-adminBorder rounded-xl overflow-hidden flex flex-col h-full">
+      <div className="p-5 border-b border-adminBorder bg-adminElevated/60 flex items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-adminText flex items-center gap-2">
+            <Sparkles size={16} className="text-adminAccentStrong" /> Subscription Risk Indicators
+          </h3>
+          <p className="text-xs text-adminMuted mt-0.5">
+            At-risk accounts flagged from failed charges and expiry proximity.
+          </p>
+        </div>
+        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border border-adminBorder bg-adminInput text-adminMuted shrink-0">
+          {churnRisk.length} Flagged
+        </span>
       </div>
 
-      <div className="p-5 flex-1 overflow-y-auto custom-scrollbar space-y-4">
+      <div className="p-5 space-y-4">
         {churnRisk.map((risk, idx) => {
-          const isHighRisk = risk.risk_score > 80;
-          const riskReasons = Array.isArray(risk.all_reasons) ? risk.all_reasons : [risk.primary_reason].filter(Boolean);
+          const score = Math.min(100, Math.max(0, Number(risk.risk_score) || 0));
+          const isHighRisk = score >= 80;
+          const riskReasons = Array.isArray(risk.all_reasons)
+            ? risk.all_reasons
+            : [risk.primary_reason].filter(Boolean);
 
           return (
-            <div key={idx} className="bg-white/[0.02] border border-white/5 rounded-xl p-4 space-y-3.5 hover:border-white/10 transition-colors">
-              <div className="flex justify-between items-start">
-                <div>
-                  <h4 className="font-bold text-slate-200 text-sm">{risk.tenant_name}</h4>
-                  <span className="text-[10px] text-slate-500 font-mono">ID: {risk.tenant_id}</span>
+            <div
+              key={risk.tenant_id ?? idx}
+              className="bg-adminInput border border-adminBorder rounded-xl p-4 space-y-3"
+            >
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0">
+                  <h4 className="font-bold text-adminText text-sm truncate">{risk.tenant_name}</h4>
+                  <span className="text-[11px] text-adminMuted font-mono">Tenant ID: {risk.tenant_id}</span>
                 </div>
-                <span className={clsx(
-                  "text-xs font-bold px-2 py-1 rounded border uppercase tracking-wide",
-                  isHighRisk ? "bg-rose-500/10 text-rose-400 border-rose-500/20 animate-pulse" : "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                )}>
-                  Risk score: {risk.risk_score}/100
+                <span
+                  className={clsx(
+                    'text-[11px] font-bold px-2 py-0.5 rounded border uppercase tracking-wide shrink-0 tabular-nums',
+                    isHighRisk
+                      ? 'bg-adminDanger/10 text-adminDanger border-adminDanger/25'
+                      : 'bg-adminWarning/10 text-adminWarning border-adminWarning/25'
+                  )}
+                >
+                  {score}/100 Risk
                 </span>
               </div>
 
-              {/* Churn Reasoning Factors */}
-              <div className="text-xs bg-black/40 p-3 rounded-lg border border-white/5 space-y-2">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Risk Diagnostic Factors</span>
-                <div className="space-y-1.5 font-mono text-[11px] text-slate-400">
+              <div className="w-full h-1.5 rounded-full bg-adminCard border border-adminBorder overflow-hidden">
+                <div
+                  className={clsx('h-full rounded-full', isHighRisk ? 'bg-adminDanger' : 'bg-adminWarning')}
+                  style={{ width: `${score}%` }}
+                />
+              </div>
+
+              <div className="text-xs bg-adminCard p-3 rounded-lg border border-adminBorder space-y-1.5">
+                <span className="text-[10px] font-bold text-adminMuted uppercase tracking-wider block">
+                  Risk Diagnostic Factors
+                </span>
+                <div className="space-y-1 font-mono text-[11px] text-adminMuted">
                   {riskReasons.map((reason, i) => (
-                    <div key={i} className="flex items-start gap-1.5 leading-tight">
-                      <AlertTriangle size={10} className="text-amber-500 shrink-0 mt-0.5" />
+                    <div key={i} className="flex items-start gap-1.5 leading-snug">
+                      <AlertTriangle size={11} className="text-adminWarning shrink-0 mt-0.5" />
                       <span>{reason}</span>
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Action Toolbar */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {[
-                  { id: 'notify', label: 'Notify Tenant', icon: <MessageSquare size={11} />, style: 'bg-indigo-600 hover:bg-indigo-500 text-white' },
-                  { id: 'contact', label: 'Open Support Ticket', icon: <Send size={11} />, style: 'bg-white/5 hover:bg-white/10 text-slate-300' }
-                ].map(action => {
+                  {
+                    id: 'notify',
+                    label: 'Notify Tenant',
+                    icon: <MessageSquare size={12} />,
+                    style: 'bg-adminAccentStrong hover:bg-adminAccent text-adminCtaText font-bold',
+                  },
+                  {
+                    id: 'contact',
+                    label: 'Open Support Ticket',
+                    icon: <Send size={12} />,
+                    style: 'bg-adminElevated hover:bg-adminHover text-adminText border border-adminBorder font-semibold',
+                  },
+                ].map((action) => {
                   const key = `${risk.tenant_name}-${action.id}`;
                   const isCurrentLoading = actionLoading === key;
                   return (
@@ -72,15 +105,14 @@ export function ChurnPrediction({ churnRisk = [], onRetentionAction }) {
                       key={action.id}
                       type="button"
                       disabled={actionLoading !== null}
-                      onClick={() => handleAction(action.id, risk.tenant_name, action.label, risk.tenant_id)}
+                      onClick={() => handleAction(action.id, risk.tenant_name, risk.tenant_id)}
                       className={clsx(
-                        "h-8 px-2 text-[10px] font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-all select-none",
-                        action.style,
-                        isCurrentLoading && "opacity-50"
+                        'h-8 px-2.5 text-xs rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50',
+                        action.style
                       )}
                     >
                       {isCurrentLoading ? (
-                        <div className="w-3 h-3 border border-current border-t-transparent rounded-full animate-spin" />
+                        <span className="w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
                       ) : (
                         action.icon
                       )}
@@ -92,10 +124,14 @@ export function ChurnPrediction({ churnRisk = [], onRetentionAction }) {
             </div>
           );
         })}
+
         {churnRisk.length === 0 && (
-          <div className="h-full flex flex-col items-center justify-center text-slate-500 p-8 text-center space-y-2">
-            <ShieldAlert size={24} className="text-emerald-500" />
-            <p className="text-sm font-medium">No high-churn-risk accounts detected at this time.</p>
+          <div className="flex flex-col items-center justify-center text-center py-6 px-4 space-y-1 rounded-xl border border-dashed border-adminBorder">
+            <ShieldCheck size={20} className="text-adminSuccess" />
+            <p className="text-sm font-semibold text-adminText">No at-risk accounts detected</p>
+            <p className="text-xs text-adminMuted">
+              All active subscriptions meet healthy renewal and payment criteria.
+            </p>
           </div>
         )}
       </div>

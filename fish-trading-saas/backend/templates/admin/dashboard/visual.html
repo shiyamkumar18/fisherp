@@ -402,7 +402,14 @@
     
     // Format currency
     function formatCurrency(amount) {
-        return '₹' + parseFloat(amount).toFixed(2).replace(/\d(?=(\d{3})+\.)/g, '$&,');
+        const parsed = Number(amount);
+        if (!Number.isFinite(parsed)) return '₹0.00';
+        return new Intl.NumberFormat('en-IN', {
+            style: 'currency',
+            currency: 'INR',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        }).format(parsed);
     }
     
     // Format date for chart labels
@@ -512,7 +519,7 @@
                         beginAtZero: true,
                         ticks: {
                             callback: function(value) {
-                                return '₹' + value.toLocaleString();
+                                return formatCurrency(value);
                             }
                         }
                     }
@@ -629,7 +636,7 @@
                         beginAtZero: true,
                         ticks: {
                             callback: function(value) {
-                                return '₹' + value.toLocaleString();
+                                return formatCurrency(value);
                             }
                         }
                     }

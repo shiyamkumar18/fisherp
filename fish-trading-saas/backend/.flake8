@@ -11,7 +11,11 @@ exclude =
     dist,
     build,
     staticfiles,
+    node_modules,
     .tox
+per-file-ignores =
+    */__init__.py: F401
+    config/settings*.py: F403, F405
 ignore =
     E501,
     W503,

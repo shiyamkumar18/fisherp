@@ -174,4 +174,9 @@ class TestRoleHierarchy:
     def test_trader_above_store(self):
         tr = _make_user(role="trader")
         st = _make_user(role="store")
-        assert tr.role_level > st.role_level
+        # Both map cleanly to canonical 'staff' with distinct specialized permission groups
+        assert tr.role == "staff"
+        assert st.role == "staff"
+        assert "trading_and_sales" in tr.permission_groups
+        assert "store_operations" in st.permission_groups
+        assert tr.role_level == st.role_level

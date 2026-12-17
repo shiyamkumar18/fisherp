@@ -1,147 +1,204 @@
 import React from 'react';
-import { DollarSign, TrendingUp, TrendingDown, CreditCard, Activity, Users } from 'lucide-react';
+import {
+  Activity,
+  ArrowUpRight,
+  CreditCard,
+  DollarSign,
+  Info,
+  TrendingDown,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
 import clsx from 'clsx';
+import { formatINR } from '@/utils/currency';
 
-export function RevenueKpiCards({ kpis = {}, onCardAction }) {
-  const formatCur = (v) => v == null ? '—' : `₹${Math.round(v).toLocaleString()}`;
+const formatCurrency = (v) => formatINR(v, { fallback: '—' });
+
+export function RevenueKpiCards({ kpis = {}, mrrGrowth = [], subscriptionOverview = null, onCardAction }) {
+  // Compute MoM delta only when the previous month has valid non-zero historical MRR
+  let mrrDelta = null;
+  if (Array.isArray(mrrGrowth) && mrrGrowth.length >= 2) {
+    const prev = Number(mrrGrowth[mrrGrowth.length - 2]?.mrr || 0);
+    const curr = Number(mrrGrowth[mrrGrowth.length - 1]?.mrr || 0);
+    if (prev > 0) {
+      mrrDelta = ((curr - prev) / prev) * 100;
+    }
+  }
 
   const cardList = [
     {
       id: 'mrr',
       title: 'Current MRR',
-      value: formatCur(kpis.mrr),
+      value: formatCurrency(kpis.mrr),
       icon: DollarSign,
-      color: 'emerald',
-      subtext: 'Monthly Recurring Revenue',
-      actions: [{ id: 'breakdown', label: 'View Breakdown' }]
+      tone: 'accent',
+      subtext: 'Active plan + add-on monthly rate',
+      tooltip: 'Sum of monthly pricing across all active subscriptions and active add-ons.',
+      delta: mrrDelta,
+      action: { id: 'breakdown', label: 'View Trend' },
     },
     {
       id: 'arr',
       title: 'ARR Projection',
-      value: formatCur(kpis.arr),
+      value: formatCurrency(kpis.arr),
       icon: TrendingUp,
-      color: 'indigo',
-      subtext: 'Annualized revenue run-rate',
-      actions: []
+      tone: 'info',
+      subtext: 'Annualized run-rate (MRR × 12)',
+      tooltip: 'Computed by backend as Current MRR × 12 assuming current active subscriptions persist.',
     },
     {
       id: 'net_revenue',
       title: 'Net Revenue',
-      value: formatCur(kpis.net_revenue),
+      value: formatCurrency(kpis.net_revenue),
       icon: Activity,
-      color: 'purple',
-      subtext: 'Lifetime subscription payments',
-      actions: [{ id: 'ledger', label: 'View Ledger' }]
+      tone: 'success',
+      subtext: 'Recorded collected payments',
+      tooltip: 'Aggregate total_paid_till_date recorded across all platform subscriptions.',
+      action: { id: 'ledger', label: 'View Ledger' },
+    },
+    {
+      id: 'active_subscriptions',
+      title: 'Active Subscriptions',
+      value: subscriptionOverview?.active ?? '—',
+      icon: Users,
+      tone: 'accent',
+      subtext:
+        subscriptionOverview != null
+          ? `${subscriptionOverview.trials ?? 0} trial · ${subscriptionOverview.expiring_soon ?? 0} expiring`
+          : 'Active tenant workspaces',
+      tooltip: 'Count of active paid/active subscriptions returned by subscription_overview.active.',
+      action: { id: 'lifecycle', label: 'Status Counts' },
     },
     {
       id: 'failed_payments',
       title: 'Failed Payments',
       value: kpis.failed_payments ?? '—',
       icon: CreditCard,
-      color: 'rose',
-      alert: kpis.failed_payments > 0,
-      subtext: 'Failed payment count',
-      actions: [{ id: 'queue', label: 'Open Queue' }]
+      tone: Number(kpis.failed_payments) > 0 ? 'danger' : 'success',
+      alert: Number(kpis.failed_payments) > 0,
+      subtext: 'Subscriptions with failed attempts',
+      tooltip: 'Count of subscriptions with failed_payment_count > 0 requiring billing recovery.',
+      action: { id: 'queue', label: 'Open Queue' },
     },
     {
       id: 'churn_rate',
       title: 'Churn Rate',
       value: kpis.churn_rate == null ? '—' : `${kpis.churn_rate}%`,
       icon: TrendingDown,
-      color: 'orange',
-      subtext: 'Expired subscriptions / tenants',
-      actions: [
-        { id: 'churn_analysis', label: 'Churn Analysis' }
-      ],
+      tone: Number(kpis.churn_rate) > 5 ? 'warning' : 'neutral',
+      subtext: 'Expired tenants / total tenants',
+      tooltip: 'Percentage of registered tenants whose subscription is expired or past expiry date.',
+      action: { id: 'churn_analysis', label: 'Risk Watch' },
     },
     {
       id: 'arpu',
       title: 'ARPU',
-      value: formatCur(kpis.arpu),
+      value: formatCurrency(kpis.arpu),
       icon: Users,
-      color: 'blue',
-      subtext: 'Average revenue per active tenant',
-      actions: []
+      tone: 'info',
+      subtext: 'Average MRR per active subscription',
+      tooltip: 'Calculated as Current MRR divided by active subscription count (0 when none active).',
     },
     {
       id: 'ltv',
       title: 'Estimated Lifetime Value',
-      value: formatCur(kpis.ltv),
+      value: formatCurrency(kpis.ltv),
       icon: Activity,
-      color: 'emerald',
-      subtext: 'Estimated by the backend as MRR × 12',
-      actions: []
-    }
+      tone: 'accent',
+      subtext: '12-month annualized platform value',
+      tooltip: 'Backend formula: Current MRR × 12 annualized platform benchmark (cohort retention LTV unavailable).',
+    },
   ];
 
-  const colorStyles = {
-    emerald: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
-    indigo: "text-indigo-400 bg-indigo-500/10 border-indigo-500/20",
-    rose: "text-rose-400 bg-rose-500/10 border-rose-500/20",
-    purple: "text-purple-400 bg-purple-500/10 border-purple-500/20",
-    orange: "text-orange-400 bg-orange-500/10 border-orange-500/20",
-    blue: "text-blue-400 bg-blue-500/10 border-blue-500/20",
+  const iconToneMap = {
+    accent: 'text-adminAccentStrong bg-adminAccentSoft border-adminAccent/30',
+    success: 'text-adminSuccess bg-adminSuccess/10 border-adminSuccess/25',
+    warning: 'text-adminWarning bg-adminWarning/10 border-adminWarning/25',
+    danger: 'text-adminDanger bg-adminDanger/10 border-adminDanger/25',
+    info: 'text-adminInfo bg-adminInfo/10 border-adminInfo/25',
+    neutral: 'text-adminMuted bg-adminElevated border-adminBorder',
   };
 
-  const textColors = {
-    emerald: "text-emerald-400", indigo: "text-indigo-400",
-    rose: "text-rose-400", purple: "text-purple-400",
-    orange: "text-orange-400", blue: "text-blue-400",
+  const valueToneMap = {
+    accent: 'text-adminAccentStrong',
+    success: 'text-adminSuccess',
+    warning: 'text-adminWarning',
+    danger: 'text-adminDanger',
+    info: 'text-adminText',
+    neutral: 'text-adminText',
   };
 
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <section aria-label="Financial KPIs" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       {cardList.map((card) => {
         const Icon = card.icon;
         return (
-          <div 
+          <div
             key={card.id}
             className={clsx(
-              "bg-white/[0.02] border rounded-2xl p-5 flex flex-col justify-between relative overflow-hidden group hover:border-white/10 hover:bg-white/[0.03] transition-all min-h-[140px]",
-              card.alert ? "border-rose-500/30 shadow-[0_0_15px_rgba(244,63,94,0.05)]" : "border-white/5"
+              'bg-adminCard border rounded-xl p-4 flex flex-col justify-between min-h-[146px] transition-colors hover:border-adminAccentStrong/35',
+              card.alert ? 'border-adminDanger/40' : 'border-adminBorder'
             )}
           >
-            {card.alert && (
-              <div className="absolute top-0 right-0 w-16 h-16 bg-rose-500/5 rounded-bl-full border-b border-l border-rose-500/10 -mr-2 -mt-2"></div>
-            )}
-            
-            <div className="flex items-start justify-between mb-3 z-10">
-              <div className="flex items-center gap-2.5">
-                <div className={clsx("p-2 rounded-xl flex items-center justify-center border", colorStyles[card.color])}>
-                  <Icon size={14} />
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={clsx('p-2 rounded-lg border shrink-0', iconToneMap[card.tone])}>
+                  <Icon size={15} />
                 </div>
-                <div>
-                  <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{card.title}</h3>
-                  <span className="text-[9px] text-slate-600 block">{card.subtext}</span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="text-[11px] font-bold text-adminMuted uppercase tracking-wider truncate">
+                      {card.title}
+                    </h3>
+                    <span
+                      title={card.tooltip}
+                      aria-label={card.tooltip}
+                      className="text-adminMuted/75 hover:text-adminAccentStrong cursor-help shrink-0"
+                    >
+                      <Info size={12} />
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-adminMuted truncate">{card.subtext}</p>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-end justify-between mt-1 z-10">
-              <p className={clsx("text-xl font-black tracking-tight", textColors[card.color])}>{card.value}</p>
+            <div className="mt-3 flex items-baseline justify-between gap-2">
+              <p className={clsx('text-2xl font-extrabold tracking-tight tabular-nums', valueToneMap[card.tone])}>
+                {card.value}
+              </p>
+              {card.delta !== null && card.delta !== undefined && (
+                <span
+                  className={clsx(
+                    'text-[11px] font-mono font-bold px-1.5 py-0.5 rounded border',
+                    card.delta >= 0
+                      ? 'text-adminSuccess bg-adminSuccess/10 border-adminSuccess/25'
+                      : 'text-adminDanger bg-adminDanger/10 border-adminDanger/25'
+                  )}
+                >
+                  {card.delta >= 0 ? '+' : ''}
+                  {card.delta.toFixed(1)}% MoM
+                </span>
+              )}
             </div>
 
-            {/* Explicit Actions Footer Block */}
-            {card.actions && card.actions.length > 0 && (
-              <div className="mt-3.5 pt-2.5 border-t border-white/5 flex flex-wrap gap-1.5 z-10 relative">
-                {card.actions.map((act) => (
-                  <button
-                    key={act.id}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCardAction?.(act.id, card.id);
-                    }}
-                    className="text-[9px] font-bold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/10 transition-colors uppercase tracking-wider"
-                  >
-                    {act.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="mt-3 pt-2.5 border-t border-adminBorder flex items-center justify-between min-h-[26px]">
+              {card.action ? (
+                <button
+                  type="button"
+                  onClick={() => onCardAction?.(card.action.id, card.id)}
+                  className="text-[11px] font-semibold text-adminAccentStrong hover:text-adminText inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <span>{card.action.label}</span>
+                  <ArrowUpRight size={12} />
+                </button>
+              ) : (
+                <span className="text-[10px] text-adminMuted/70 font-mono">Backend verified</span>
+              )}
+            </div>
           </div>
         );
       })}
-    </div>
+    </section>
   );
 }

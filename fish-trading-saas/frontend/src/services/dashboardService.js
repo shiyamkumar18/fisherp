@@ -3,55 +3,99 @@ import { config } from "@/config";
 import { dashboardOverviewMock } from "@/services/mocks/dashboardMock";
 
 const toNum = (v) => parseFloat(v) || 0;
+const _inFlight = new Map();
+
+function dedupeGet(key, fetcher) {
+  if (_inFlight.has(key)) {
+    return _inFlight.get(key);
+  }
+  const promise = fetcher().finally(() => {
+    _inFlight.delete(key);
+  });
+  _inFlight.set(key, promise);
+  return promise;
+}
+
+function normalizeRecentSale(s) {
+  return {
+    ...s,
+    final_amount: toNum(s.final_amount),
+    total_revenue: toNum(s.total_revenue),
+    profit: toNum(s.profit),
+    amount_received: toNum(s.amount_received),
+    pending_amount: toNum(s.pending_amount),
+  };
+}
 
 // Returns: { metrics, topFish, recentOrders, riskAlerts }
-export const fetchDashboardOverview = async () => {
+export const fetchDashboardOverview = async ({ signal } = {}) => {
   if (config.useMocks) return dashboardOverviewMock;
+  if (signal?.aborted) {
+    throw { message: "Request canceled", code: "ERR_CANCELED", status: 0, isCanceled: true };
+  }
 
-  const [financial, operational, topFishRes, salesRes, alertsRes] = await Promise.all([
-    apiClient.get("/dashboard/financial-overview/"),
-    apiClient.get("/dashboard/operational/"),
-    apiClient.get("/dashboard/top-fish/"),
-    apiClient.get("/sales/", { params: { page: 1, page_size: 5, ordering: "-created_at" } }),
-    apiClient.get("/dashboard/risk-alerts/"),
-  ]);
+  return dedupeGet("workspace-bundle", async () => {
+    const res = await apiClient.get("/dashboard/workspace-bundle/", { signal: undefined });
+    const bundle = res.data || {};
+    const fd = bundle.financial || {};
+    const od = bundle.operational || {};
 
-  const fd = financial.data || {};
-  const od = operational.data || {};
+    return {
+      metrics: {
+        totalRevenue: toNum(fd.today_sales),
+        totalPurchases: toNum(fd.today_purchases),
+        todayProfit: toNum(fd.today_profit),
+        outstandingReceivables: toNum(fd.outstanding_receivables),
+        outstandingPayables: toNum(fd.outstanding_payables),
+        netCashPosition: toNum(fd.net_cash_position),
+        inventoryValue: toNum(fd.inventory_value),
+        revenueTrend: fd.revenue_growth_percent != null ? toNum(fd.revenue_growth_percent) : null,
+        activeOrders: od.active_orders ?? od.orders_to_deliver ?? 0,
+        todayPurchasesCount: od.today_purchases_count ?? 0,
+        pendingPurchases: od.pending_purchases ?? 0,
+        openPurchaseBatches: od.open_purchase_batches ?? 0,
+        salesWaitingPayment: od.sales_waiting_payment ?? 0,
+        deliveredToday: od.delivered_today ?? 0,
+        stockAlerts: od.low_stock_items ?? 0,
+        expiringSoonItems: od.expiring_soon_items ?? 0,
+        onTimeDeliveryRate: od.on_time_delivery_rate != null ? toNum(od.on_time_delivery_rate) : null,
+        deliveryTrend: od.delivery_trend != null ? toNum(od.delivery_trend) : null,
+        activeBuyers: fd.active_buyers_count ?? od.active_buyers_count ?? 0,
+        activeSuppliers: fd.active_suppliers_count ?? od.active_suppliers_count ?? 0,
+      },
+      topFish: (bundle.top_fish || []).slice(0, 5).map((item) => ({
+        name: item.fish_name || item.name || item["batch__fish__name"],
+        revenue: toNum(item.total_revenue ?? item.revenue),
+        profit: toNum(item.total_profit ?? item.profit),
+        weightSold: toNum(item.weight_sold ?? item.weight_sold_kg),
+      })),
+      recentOrders: (bundle.recent_sales || []).slice(0, 10).map(normalizeRecentSale),
+      riskAlerts: bundle.risk_alerts || [],
+    };
+  });
+};
 
-  return {
-    metrics: {
-      totalRevenue: toNum(fd.today_sales),
-      totalPurchases: toNum(fd.today_purchases),
-      todayProfit: toNum(fd.today_profit),
-      outstandingReceivables: toNum(fd.outstanding_receivables),
-      outstandingPayables: toNum(fd.outstanding_payables),
-      netCashPosition: toNum(fd.net_cash_position),
-      inventoryValue: toNum(fd.inventory_value),
-      revenueTrend: fd.revenue_growth_percent != null ? toNum(fd.revenue_growth_percent) : null,
-      activeOrders: od.active_orders ?? 0,
-      stockAlerts: od.low_stock_items ?? 0,
-      onTimeDeliveryRate: toNum(od.on_time_delivery_rate),
-      deliveryTrend: od.delivery_trend != null ? toNum(od.delivery_trend) : null,
-      activeBuyers: od.active_buyers_count ?? 0,
-      activeSuppliers: od.active_suppliers_count ?? 0,
-    },
-    topFish: (topFishRes.data || []).slice(0, 5).map((item) => ({
-      name: item.fish_name || item.name || item["batch__fish__name"],
-      revenue: toNum(item.total_revenue ?? item.revenue),
-      profit: toNum(item.total_profit ?? item.profit),
-      weightSold: toNum(item.weight_sold ?? item.weight_sold_kg),
-    })),
-    recentOrders: (salesRes.data?.results || salesRes.data || []).map((s) => ({
-      ...s,
-      final_amount: toNum(s.final_amount),
-      total_revenue: toNum(s.total_revenue),
-      profit: toNum(s.profit),
-      amount_received: toNum(s.amount_received),
-      pending_amount: toNum(s.pending_amount),
-    })),
-    riskAlerts: alertsRes.data || [],
-  };
+export const fetchDashboardChartsBundle = async (days = 14, { signal } = {}) => {
+  if (config.useMocks) {
+    return {
+      fish_sales_trend: [],
+      outstanding_collections: [],
+      inventory_health: [],
+      daily_purchase_vs_sales: [],
+      payment_collection_trend: [],
+      market_price_trend: [],
+    };
+  }
+  if (signal?.aborted) {
+    throw { message: "Request canceled", code: "ERR_CANCELED", status: 0, isCanceled: true };
+  }
+  return dedupeGet(`charts-bundle:${days}`, async () => {
+    const res = await apiClient.get("/dashboard/charts-bundle/", {
+      params: { days },
+      signal: undefined,
+    });
+    return res.data || {};
+  });
 };
 
 // ERP Command Center — role-aware parallel fetch
@@ -101,7 +145,7 @@ export const fetchERPDashboard = async () => {
       apiClient.get("/dashboard/operational/"),
       apiClient.get("/dashboard/risk-alerts/"),
       apiClient.get("/dashboard/top-fish/?limit=5"),
-      apiClient.get("/sales/", { params: { page: 1, page_size: 6, ordering: "-created_at" } }),
+      apiClient.get("/sales/", { params: { page: 1, page_size: 10, ordering: "-created_at" } }),
       apiClient.get("/dashboard/inventory-overview/"),
       apiClient.get("/dashboard/credit-customers/?limit=5"),
     ]);

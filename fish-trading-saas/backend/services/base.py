@@ -22,7 +22,7 @@ from django.db import models  # noqa: E402
 
 
 class CompanyManager(models.Manager):
-    """Scoped manager for tenant/company isolation."""
+    """Scoped manager for tenant/company and branch isolation."""
 
     def for_user(self, user):
         if not user or not getattr(user, 'is_authenticated', False):
@@ -35,7 +35,18 @@ class CompanyManager(models.Manager):
         company = _user_company(user)
         if company is None:
             return self.get_queryset().none()
-        return self.get_queryset().filter(company=company)
+
+        qs = self.get_queryset().filter(company=company)
+        has_branch_field = any(f.name == 'branch' for f in self.model._meta.get_fields())
+        if has_branch_field:
+            from saas_platform.permissions.registry import get_user_branch_ids, is_user_branch_scoped
+            if is_user_branch_scoped(user):
+                branch_ids = get_user_branch_ids(user)
+                if branch_ids:
+                    qs = qs.filter(models.Q(branch_id__in=branch_ids) | models.Q(branch__isnull=True))
+                else:
+                    qs = qs.filter(branch__isnull=True)
+        return qs
 
 class BaseService:
     """Base class for services with tenant scoping."""

@@ -21,7 +21,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { TempBadge } from "@/components/inventory/shared/TempBadge";
 import { ExpiryBadge } from "@/components/inventory/shared/ExpiryBadge";
 import { StockBar } from "@/components/inventory/shared/StockBar";
-import { TEMP_LOGIC, EXPIRY_LOGIC, STATUS_CLS } from "@/components/inventory/shared/constants";
+import { TEMP_LOGIC, EXPIRY_LOGIC, STATUS_CLS, formatTemperature } from "@/components/inventory/shared/constants";
 /* ─────────────────────── CONSTANTS ─────────────────────── */
 
 
@@ -82,7 +82,7 @@ export default function InventoryPage() {
     setStorageLocation(item.storage_location || "");
     setBinNumber(item.bin_number || "");
     setRackNumber(item.rack_number || "");
-    setCurrentTemperature(item.current_temperature || 0);
+    setCurrentTemperature(item.current_temperature ?? "0");
     setTelemetryModalOpen(true);
   };
 
@@ -117,9 +117,10 @@ export default function InventoryPage() {
   const totalPackages = inventory.reduce((s, i) => s + (i.remaining_packages || 0), 0);
   const totalWeight   = inventory.reduce((s, i) => s + (Number(i.remaining_weight_kg) || 0), 0);
 
-  const tempAlerts    = inventory.filter(i =>
-    i.remaining_packages > 0 && TEMP_LOGIC.getTempState(i.current_temperature) !== "optimal"
-  ).length;
+  const tempAlerts    = inventory.filter(i => {
+    const ts = TEMP_LOGIC.getTempState(i.current_temperature);
+    return i.remaining_packages > 0 && (ts === "warning" || ts === "critical");
+  }).length;
 
   const expiryAlerts  = inventory.filter(i => {
     if (i.remaining_packages <= 0) return false;
@@ -132,12 +133,13 @@ export default function InventoryPage() {
   const healthyCount  = inventory.filter(i => {
     const ts = TEMP_LOGIC.getTempState(i.current_temperature);
     const ds = EXPIRY_LOGIC.getState(EXPIRY_LOGIC.getDaysLeft(i.expiry_date));
-    return ts === "optimal" && (ds === "healthy" || ds === "unknown") && i.remaining_packages > 0;
+    return (ts === "optimal" || ts === "unknown") && (ds === "healthy" || ds === "unknown") && i.remaining_packages > 0;
   }).length;
 
-  const atRiskCount   = inventory.filter(i =>
-    TEMP_LOGIC.getTempState(i.current_temperature) !== "optimal" && i.remaining_packages > 0
-  ).length;
+  const atRiskCount   = inventory.filter(i => {
+    const ts = TEMP_LOGIC.getTempState(i.current_temperature);
+    return (ts === "warning" || ts === "critical") && i.remaining_packages > 0;
+  }).length;
 
   const expiringSoon  = inventory.filter(i => {
     const days = EXPIRY_LOGIC.getDaysLeft(i.expiry_date);
@@ -164,7 +166,7 @@ export default function InventoryPage() {
       if (tempFilter !== "all") {
         const ts = TEMP_LOGIC.getTempState(item.current_temperature);
         if (tempFilter === "critical" && ts !== "critical") return false;
-        if (tempFilter === "warning"  && ts === "optimal")  return false;
+        if (tempFilter === "warning"  && ts !== "warning")  return false;
         if (tempFilter === "healthy"  && ts !== "optimal")  return false;
       }
 
@@ -568,7 +570,7 @@ export default function InventoryPage() {
                       <p className="text-[9px] font-bold text-textSecondary uppercase mb-0.5">Temperature</p>
                       <p className={`text-xs font-black flex items-center gap-1 ${TEMP_LOGIC.getColor(tempState)}`}>
                         <ThermometerSnowflake size={11} />
-                        {item.current_temperature?.toFixed(1)}°C · {TEMP_LOGIC.getLabel(tempState)}
+                        {formatTemperature(item.current_temperature)} · {TEMP_LOGIC.getLabel(tempState)}
                       </p>
                     </div>
                   </div>
@@ -733,7 +735,7 @@ export default function InventoryPage() {
                       <div>
                         <p className="text-[9px] font-bold text-textSecondary uppercase tracking-wide mb-1">Live Temperature</p>
                         <p className={`text-2xl font-black ${TEMP_LOGIC.getColor(selTemp)}`}>
-                          {selectedItem.current_temperature?.toFixed(1)}°C
+                          {formatTemperature(selectedItem.current_temperature)}
                         </p>
                         <p className={`text-[10px] font-black uppercase mt-1 ${TEMP_LOGIC.getColor(selTemp)}`}>
                           {TEMP_LOGIC.getLabel(selTemp)}
@@ -911,7 +913,7 @@ export default function InventoryPage() {
                           step="0.1"
                           disabled={!isEditable}
                           value={currentTemperature}
-                          onChange={(e) => setCurrentTemperature(parseFloat(e.target.value) || 0)}
+                          onChange={(e) => setCurrentTemperature(e.target.value)}
                           className={`w-36 text-5xl font-black text-center bg-transparent border-none outline-none appearance-none
                             ${TEMP_LOGIC.getColor(modalTempState)}
                             ${!isEditable ? "cursor-default" : "cursor-text"}
@@ -936,7 +938,7 @@ export default function InventoryPage() {
 
                     {/* Alert Cards */}
                     <div className="w-full max-w-sm space-y-3">
-                      {currentTemperature > 2 && (
+                      {Number(currentTemperature) > 2 && (
                         <div className="flex items-start gap-3 bg-danger/10 border border-danger/30 rounded-xl p-4">
                           <ShieldAlert className="text-danger shrink-0 mt-0.5" size={18} />
                           <div>

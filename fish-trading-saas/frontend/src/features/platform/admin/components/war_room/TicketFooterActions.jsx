@@ -35,39 +35,39 @@ export function TicketFooterActions({
   };
 
   return (
-    <div className="h-[88px] px-6 border-t border-white/5 bg-[#101216] shrink-0 flex items-center justify-between w-full">
+    <div className="h-[88px] px-6 border-t border-adminBorder bg-adminElevated shrink-0 flex items-center justify-between w-full">
       {/* LEFT: SLA & Flow Previews */}
-      <div className="flex items-center gap-6 text-[10px] text-slate-500">
+      <div className="flex items-center gap-6 text-[10px] text-adminMuted">
         <div className="space-y-1">
-          <span className="text-[9px] text-slate-600 font-bold uppercase tracking-wider block">SLA Policy</span>
-          <span className="flex items-center gap-1.5 text-slate-300 font-mono font-medium">
+          <span className="text-[9px] text-adminMuted font-bold uppercase tracking-wider block">SLA Policy</span>
+          <span className="flex items-center gap-1.5 text-adminText font-mono font-medium">
             <div className={clsx(
               "w-2 h-2 rounded-full",
               priority === 'critical' ? "bg-rose-500" :
-              priority === 'high' ? "bg-amber-500" : "bg-indigo-500"
+              priority === 'high' ? "bg-amber-500" : "bg-adminAccentStrong"
             )} />
             {getSlaInfo()}
           </span>
         </div>
 
         <div className="space-y-1">
-          <span className="text-[9px] text-slate-600 font-bold uppercase tracking-wider block">Auto assignment</span>
-          <span className="flex items-center gap-1 text-indigo-400 font-mono font-medium">
+          <span className="text-[9px] text-adminMuted font-bold uppercase tracking-wider block">Auto assignment</span>
+          <span className="flex items-center gap-1 text-adminAccentStrong font-mono font-medium">
             <Users size={11} /> {getAutoAssignTarget()}
           </span>
         </div>
 
         <div className="hidden xl:block space-y-1">
-          <span className="text-[9px] text-slate-600 font-bold uppercase tracking-wider block">Queue Placement</span>
-          <span className="text-slate-300 font-mono font-medium">{getQueueTarget()}</span>
+          <span className="text-[9px] text-adminMuted font-bold uppercase tracking-wider block">Queue Placement</span>
+          <span className="text-adminText font-mono font-medium">{getQueueTarget()}</span>
         </div>
 
         <div className="hidden 2xl:block space-y-1">
-          <span className="text-[9px] text-slate-600 font-bold uppercase tracking-wider block">Workflow flow</span>
-          <div className="flex items-center gap-1 text-slate-400 font-medium">
+          <span className="text-[9px] text-adminMuted font-bold uppercase tracking-wider block">Workflow flow</span>
+          <div className="flex items-center gap-1 text-adminMuted font-medium">
             <span>Draft</span>
             <span>→</span>
-            <span className="text-indigo-400 font-semibold">Triage</span>
+            <span className="text-adminAccentStrong font-semibold">Triage</span>
             <span>→</span>
             <span>Resolution</span>
           </div>
@@ -93,7 +93,7 @@ export function TicketFooterActions({
         <button
           type="button"
           onClick={onClose}
-          className="h-11 px-4 text-xs font-semibold text-slate-400 hover:text-slate-200 transition-colors bg-transparent border border-white/5 hover:border-white/10 rounded-xl"
+          className="h-11 px-4 text-xs font-semibold text-adminMuted hover:text-adminText transition-colors bg-transparent border border-adminBorder hover:border-adminBorder rounded-xl"
         >
           Cancel
         </button>
@@ -102,7 +102,7 @@ export function TicketFooterActions({
           type="button"
           onClick={(e) => onSubmit(e, 'draft')}
           disabled={loading}
-          className="h-11 px-4 text-xs font-semibold bg-white/5 text-slate-300 rounded-xl hover:bg-white/10 transition-colors flex items-center gap-1.5 border border-white/10 disabled:opacity-50"
+          className="h-11 px-4 text-xs font-semibold bg-adminElevated text-adminText rounded-xl hover:bg-adminHover transition-colors flex items-center gap-1.5 border border-adminBorder disabled:opacity-50"
         >
           {loading && actionType === 'draft' && <Loader2 size={13} className="animate-spin" />}
           Save Draft
@@ -112,7 +112,7 @@ export function TicketFooterActions({
           type="button"
           onClick={(e) => onSubmit(e, 'create')}
           disabled={loading}
-          className="h-11 px-4 text-xs font-bold bg-white/10 text-white rounded-xl hover:bg-white/20 transition-all flex items-center gap-1.5 disabled:opacity-50"
+          className="h-11 px-4 text-xs font-bold bg-white/10 text-adminText rounded-xl hover:bg-white/20 transition-all flex items-center gap-1.5 disabled:opacity-50"
         >
           {loading && actionType === 'create' && <Loader2 size={13} className="animate-spin" />}
           Create Ticket
@@ -122,7 +122,7 @@ export function TicketFooterActions({
           type="button"
           onClick={(e) => onSubmit(e, 'assign')}
           disabled={loading}
-          className="h-11 px-4.5 text-xs font-bold bg-indigo-600 text-white rounded-xl hover:bg-indigo-500 hover:shadow-indigo-500/10 hover:shadow-lg transition-all flex items-center gap-1.5 disabled:opacity-50"
+          className="h-11 px-4.5 text-xs font-bold bg-adminAccentStrong text-adminCtaText font-bold rounded-xl hover:bg-adminAccent hover:shadow-indigo-500/10 hover:shadow-lg transition-all flex items-center gap-1.5 disabled:opacity-50"
         >
           {loading && actionType === 'assign' && <Loader2 size={13} className="animate-spin" />}
           Create & Assign
@@ -142,7 +142,7 @@ export function TicketFooterActions({
           type="button"
           onClick={(e) => onSubmit(e, 'notify')}
           disabled={loading}
-          className="h-11 px-4 text-xs font-bold bg-slate-800 text-slate-300 rounded-xl hover:bg-slate-700 transition-all flex items-center gap-1.5 disabled:opacity-50"
+          className="h-11 px-4 text-xs font-bold bg-slate-800 text-adminText rounded-xl hover:bg-slate-700 transition-all flex items-center gap-1.5 disabled:opacity-50"
         >
           {loading && actionType === 'notify' && <Loader2 size={13} className="animate-spin" />}
           Create & Notify

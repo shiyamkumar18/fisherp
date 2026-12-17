@@ -1,59 +1,116 @@
-import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
-import { Eye, EyeOff, Building2, Mail, Lock, Sun, Moon, Monitor } from "lucide-react";
-import Card from "@/components/ui/card";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { Eye, EyeOff, Building2, Mail, Lock, ShieldCheck, AlertCircle } from "lucide-react";
 import Input from "@/components/ui/input";
 import Button from "@/components/ui/button";
+import GoogleLoginButton from "@/features/platform/auth/components/GoogleLoginButton";
+import AuthSplitShell from "@/features/platform/auth/components/AuthSplitShell";
+import AuthField from "@/features/platform/auth/components/AuthField";
 import { loginUser, verifyTwoFactorLogin } from "@/services/authService";
+import { isPlatformStaffRole } from "@/features/platform/admin/config/platformRbac";
 import { useAuthStore } from "@/store/authStore";
-import { useUiStore } from "@/store/uiStore";
 import { useToast } from "@/components/shared/toast-provider";
-import { config } from "@/config";
+import harborFleetImg from "@/assets/images/harbor-fleet-catch.jpg";
+
+const OAUTH_ERROR_MESSAGES = {
+  cancelled: "Google sign-in was cancelled.",
+  google_not_configured:
+    "Google Sign-In is not configured on this server yet. Please sign in with your email and password.",
+  invalid_state: "Your Google Sign-In session expired or could not be verified. Please try again.",
+  invalid_id_token: "Google identity verification failed. Please try again.",
+  email_not_verified: "Your Google email address must be verified before signing in.",
+  invalid_authorization_code: "Google authorization expired. Please try again.",
+  google_timeout: "Google Sign-In timed out. Please try again.",
+  google_network_error: "Unable to reach Google right now. Please try again.",
+  account_inactive: "Your user account is inactive. Please contact your administrator.",
+  account_suspended: "Your user account has been suspended. Please contact your administrator.",
+  account_locked: "Your account is temporarily locked. Please try again later.",
+  company_inactive: "This company workspace is currently inactive. Please contact support.",
+  subscription_expired: "Your workspace subscription has expired. Please renew to continue.",
+  no_tenant_membership:
+    "No FisherP workspace is linked to this Google account. Create a company workspace or ask your admin to invite you.",
+};
+
+const LOGIN_SNAPSHOT_METRICS = [
+  { label: "Active Lots", value: "42 Batches" },
+  { label: "Cold-Store Stock", value: "14,820 kg" },
+  { label: "Settlement Rate", value: "98.4%" },
+];
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { login } = useAuthStore();
-  const { theme, toggleTheme } = useUiStore();
   const { push } = useToast();
+  const submittingRef = useRef(false);
 
   const [form, setForm] = useState({ company_name: "", email: "", password: "" });
+  const [fieldErrors, setFieldErrors] = useState({});
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [twoFactorChallenge, setTwoFactorChallenge] = useState(null);
   const [twoFactorCode, setTwoFactorCode] = useState("");
 
+  useEffect(() => {
+    const oauthErr = searchParams.get("oauth_error") || searchParams.get("error");
+    if (oauthErr) {
+      setError(
+        OAUTH_ERROR_MESSAGES[oauthErr] ||
+          "Google Sign-In could not be completed. Please try again or use your password."
+      );
+    }
+  }, [searchParams]);
+
   const finishLogin = (session) => {
     const role = session.user?.role;
-    const platformDashboardRoles = ["platform_operator", "platform_support"];
-
-    if (role?.startsWith("platform_") && !platformDashboardRoles.includes(role)) {
-      setError("This platform role does not have an authorized frontend dashboard.");
-      push({ message: "No frontend dashboard is assigned to this platform role.", variant: "error" });
-      return;
-    }
+    const isPlatformStaff = Boolean(session.user?.is_platform_user || isPlatformStaffRole(role));
 
     login(session);
     push({ message: "Welcome back." });
-    navigate(platformDashboardRoles.includes(role) ? "/admin/dashboard" : "/dashboard");
+    navigate(isPlatformStaff ? "/admin/dashboard" : "/dashboard");
+  };
+
+  const updateField = (key) => (e) => {
+    const value = e.target.value;
+    setForm((prev) => ({ ...prev, [key]: value }));
+    if (fieldErrors[key]) {
+      setFieldErrors((prev) => ({ ...prev, [key]: "" }));
+    }
+    if (error) setError("");
   };
 
   const onSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current || loading) return;
+
     setError("");
+    const emailVal = (e.target.elements.email?.value ?? form.email).trim();
+    const passwordVal = e.target.elements.password?.value ?? form.password;
+    const companyVal = (e.target.elements.company_name?.value ?? form.company_name).trim();
 
-    const emailVal = e.target.elements.email?.value || form.email;
-    const passwordVal = e.target.elements.password?.value || form.password;
-    const companyVal = e.target.elements.company_name?.value || form.company_name;
-
-    if (!emailVal || !passwordVal) {
-      setError("Email and password are required.");
+    const nextFieldErrors = {};
+    if (!emailVal) {
+      nextFieldErrors.email = "Enter your email address or username.";
+    }
+    if (!passwordVal) {
+      nextFieldErrors.password = "Enter your password.";
+    }
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setFieldErrors(nextFieldErrors);
+      setError("Please fill in your sign-in credentials.");
       return;
     }
 
+    setFieldErrors({});
+    submittingRef.current = true;
     setLoading(true);
     try {
-      const session = await loginUser({ email: emailVal, password: passwordVal, company_name: companyVal });
+      const session = await loginUser({
+        email: emailVal,
+        password: passwordVal,
+        company_name: companyVal,
+      });
       if (session.requiresTwoFactor) {
         setTwoFactorChallenge(session.challengeToken);
         setTwoFactorCode("");
@@ -61,208 +118,234 @@ export default function LoginPage() {
       }
       finishLogin(session);
     } catch (apiError) {
-      setError(apiError.message);
-      push({ message: apiError.message, variant: "error" });
+      const msg = apiError?.message || "Invalid credentials. Please check your details and try again.";
+      setError(msg);
+      push({ message: msg, variant: "error" });
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };
 
   const onVerifyTwoFactor = async (e) => {
     e.preventDefault();
+    if (submittingRef.current || loading) return;
+
     setError("");
     if (!/^\d{6}$/.test(twoFactorCode)) {
-      setError("Enter the six-digit code from your authenticator app.");
+      setError("Enter the 6-digit code from your authenticator app.");
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
     try {
       const session = await verifyTwoFactorLogin(twoFactorChallenge, twoFactorCode);
       setTwoFactorChallenge(null);
       finishLogin(session);
     } catch (apiError) {
-      setError(apiError.message);
-      push({ message: apiError.message, variant: "error" });
+      const msg = apiError?.message || "Invalid or expired verification code.";
+      setError(msg);
+      push({ message: msg, variant: "error" });
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };
 
-  const handleGoogleLogin = () => {
-    const params = new URLSearchParams();
-    params.set("redirect_uri", window.location.origin + "/login");
-    if (form.company_name.trim()) {
-      params.set("company_name", form.company_name.trim());
-    }
-    window.location.href = `${config.apiBaseUrl}/auth/google/login/?${params.toString()}`;
-  };
-
   return (
-    <div className="relative grid min-h-screen place-items-center bg-bg bg-gradient-to-br from-primary/5 to-cyan-500/5 p-4">
-      {/* Floating Theme Toggle */}
-      <div className="absolute right-4 top-4">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="rounded-xl border border-border bg-surface/80 backdrop-blur-md p-2.5 text-textSecondary hover:text-textPrimary transition-colors cursor-pointer shadow-sm hover:shadow-md"
-          title={
-            theme === "light"
-              ? "Theme: Light (Switch to Dark)"
-              : theme === "dark"
-              ? "Theme: Dark (Switch to System)"
-              : "Theme: System (Switch to Light)"
-          }
-        >
-          {theme === "light" ? (
-            <Sun className="h-5 w-5" />
-          ) : theme === "dark" ? (
-            <Moon className="h-5 w-5" />
-          ) : (
-            <Monitor className="h-5 w-5" />
-          )}
-        </button>
+    <AuthSplitShell
+      mode="login"
+      showcaseEyebrow="Workspace Operations"
+      showcaseTitle="Precision control from morning auction to daily ledger."
+      showcaseDescription="Run your wholesale seafood desk with batch-level purchase costing, cold-storage tracking, and disciplined buyer settlements."
+      imageSrc={harborFleetImg}
+      imageAlt="Coastal fishing fleet moored at harbor dock before morning seafood wholesale auction"
+      snapshotLabel="Harbor Trade Desk"
+      snapshotMetrics={LOGIN_SNAPSHOT_METRICS}
+      mobileEyebrow="Workspace Access"
+      footerNote="Protected by multi-tenant isolation & encrypted JWT sessions"
+      maxFormWidth="max-w-[440px]"
+    >
+      {/* Header */}
+      <div className="mb-6">
+        <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-gold">
+          {twoFactorChallenge ? "Two-Factor Verification" : "Workspace Sign In"}
+        </span>
+        <h1 className="font-display mt-2 text-3xl font-semibold tracking-tight text-textPrimary">
+          {twoFactorChallenge ? "Verify your identity" : "Welcome back"}
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-textSecondary">
+          {twoFactorChallenge
+            ? "Two-factor authentication is enabled on this account. Enter the 6-digit code from your authenticator app."
+            : "Sign in to manage your seafood trading operations, inventory and business finances."}
+        </p>
       </div>
 
-      <Card className="w-full max-w-md select-none">
-        <h1 className="text-2xl font-bold">Sign in</h1>
-        <p className="mt-2 text-sm text-textSecondary">Use your account to access the fish trading dashboard.</p>
+      {!twoFactorChallenge ? (
+        <>
+          <GoogleLoginButton
+            companyName={form.company_name}
+            disabled={loading}
+            onError={(msg) => setError(msg)}
+          />
 
-        {!twoFactorChallenge ? (
-          <>
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              className="mt-6 flex h-11 w-full items-center justify-center gap-3 rounded-xl border border-border bg-surface text-sm font-semibold text-textPrimary transition hover:bg-border/30 hover:shadow-sm cursor-pointer"
-            >
-              <svg viewBox="0 0 48 48" className="h-5 w-5">
-                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                <path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z" />
-                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-              </svg>
-              Sign in with Google
-            </button>
+          <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-textSecondary/80">
+            <span className="h-px flex-1 bg-border" />
+            or sign in with credentials
+            <span className="h-px flex-1 bg-border" />
+          </div>
+        </>
+      ) : null}
 
-            <div className="my-5 flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-textSecondary/60">
-              <span className="h-px flex-1 bg-border" />
-              or sign in with credentials
-              <span className="h-px flex-1 bg-border" />
-            </div>
-          </>
-        ) : null}
-
-        {twoFactorChallenge ? (
-          <form className="space-y-4" onSubmit={onVerifyTwoFactor}>
-            <p className="text-sm text-textSecondary">
-              Two-factor authentication is enabled. Enter the six-digit code from your authenticator app.
-            </p>
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-textSecondary" htmlFor="two_factor_code">
-                Authenticator code
-              </label>
-              <Input
-                id="two_factor_code"
-                name="two_factor_code"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                value={twoFactorCode}
-                onChange={(event) => setTwoFactorCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-              />
-            </div>
-            {error ? <p className="text-sm text-red-600">{error}</p> : null}
-            <Button className="w-full" loading={loading}>Verify and sign in</Button>
-            <button
-              type="button"
-              onClick={() => {
-                setTwoFactorChallenge(null);
-                setTwoFactorCode("");
-                setError("");
+      {twoFactorChallenge ? (
+        <form className="space-y-4" onSubmit={onVerifyTwoFactor} noValidate>
+          <AuthField
+            id="two_factor_code"
+            label="Authenticator code"
+            required
+            icon={ShieldCheck}
+            hint="Enter the 6-digit verification code from your authenticator app."
+          >
+            <Input
+              id="two_factor_code"
+              name="two_factor_code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="000000"
+              className="pl-10 tracking-[0.25em] font-semibold"
+              value={twoFactorCode}
+              onChange={(event) => {
+                setTwoFactorCode(event.target.value.replace(/\D/g, "").slice(0, 6));
+                if (error) setError("");
               }}
-              className="w-full text-sm font-semibold text-primary hover:underline"
+            />
+          </AuthField>
+
+          {error ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-sm text-danger"
             >
-              Back to sign in
-            </button>
-          </form>
-        ) : (
-        <form className="space-y-4" onSubmit={onSubmit}>
-          {/* Company Name */}
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-textSecondary" htmlFor="company_name">
-              Company Name <span className="text-[10px] text-textSecondary/70">(optional)</span>
-            </label>
-            <div className="relative">
-              <Building2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-textSecondary/50" />
-              <Input
-                id="company_name"
-                name="company_name"
-                className="pl-9"
-                placeholder="e.g. Fresh Fish Traders"
-                autoComplete="organization"
-                value={form.company_name}
-                onChange={(e) => setForm((prev) => ({ ...prev, company_name: e.target.value }))}
-              />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
             </div>
-          </div>
+          ) : null}
 
-          {/* Email */}
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-textSecondary" htmlFor="email">Email or username</label>
-            <div className="relative">
-              <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-textSecondary/50" />
-              <Input
-                id="email"
-                name="email"
-                type="text"
-                className="pl-9"
-                placeholder="you@company.com or username"
-                autoComplete="username"
-                value={form.email}
-                onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
-              />
-            </div>
-          </div>
+          <Button type="submit" className="w-full" size="lg" loading={loading}>
+            {loading ? "Verifying…" : "Verify and sign in"}
+          </Button>
 
-          {/* Password with toggle */}
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-textSecondary" htmlFor="password">Password</label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-textSecondary/50" />
-              <Input
-                id="password"
-                name="password"
-                type={showPassword ? "text" : "password"}
-                className="pl-9 pr-10"
-                placeholder="Enter your password"
-                autoComplete="current-password"
-                value={form.password}
-                onChange={(e) => setForm((prev) => ({ ...prev, password: e.target.value }))}
-              />
+          <button
+            type="button"
+            onClick={() => {
+              setTwoFactorChallenge(null);
+              setTwoFactorCode("");
+              setError("");
+            }}
+            className="w-full rounded-lg py-1.5 text-sm font-semibold text-gold transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold cursor-pointer"
+          >
+            Back to sign in
+          </button>
+        </form>
+      ) : (
+        <form className="space-y-4" onSubmit={onSubmit} noValidate>
+          <AuthField
+            id="company_name"
+            label="Company name"
+            optional
+            icon={Building2}
+            hint="Leave blank unless you belong to multiple workspaces."
+          >
+            <Input
+              id="company_name"
+              name="company_name"
+              className="pl-10"
+              placeholder="e.g. Coromandel Marine Wholesale"
+              autoComplete="organization"
+              value={form.company_name}
+              onChange={updateField("company_name")}
+            />
+          </AuthField>
+
+          <AuthField
+            id="email"
+            label="Email or username"
+            required
+            icon={Mail}
+            error={fieldErrors.email}
+          >
+            <Input
+              id="email"
+              name="email"
+              type="text"
+              className="pl-10"
+              placeholder="you@company.com or username"
+              autoComplete="username"
+              aria-invalid={fieldErrors.email ? "true" : undefined}
+              aria-describedby={fieldErrors.email ? "email-error" : undefined}
+              value={form.email}
+              onChange={updateField("email")}
+            />
+          </AuthField>
+
+          <AuthField
+            id="password"
+            label="Password"
+            required
+            icon={Lock}
+            error={fieldErrors.password}
+            endAdornment={
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-textSecondary/50 transition hover:text-textPrimary cursor-pointer"
+                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-textSecondary/70 transition hover:bg-hover hover:text-textPrimary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold cursor-pointer"
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
+            }
+          >
+            <Input
+              id="password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              className="pl-10 pr-11"
+              placeholder="Enter your password"
+              autoComplete="current-password"
+              aria-invalid={fieldErrors.password ? "true" : undefined}
+              aria-describedby={fieldErrors.password ? "password-error" : undefined}
+              value={form.password}
+              onChange={updateField("password")}
+            />
+          </AuthField>
+
+          {error ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-sm text-danger"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
             </div>
-          </div>
+          ) : null}
 
-          {error ? <p className="text-sm text-red-600">{error}</p> : null}
-
-          <Button className="w-full" loading={loading}>Sign in</Button>
+          <Button type="submit" className="w-full" size="lg" loading={loading}>
+            {loading ? "Signing in…" : "Sign in"}
+          </Button>
         </form>
-        )}
+      )}
 
-        <p className="mt-5 text-center text-sm text-textSecondary">
-          Don&apos;t have an account?{" "}
-          <Link to="/register" className="font-semibold text-primary hover:underline">
-            Create your workspace
-          </Link>
-        </p>
-      </Card>
-    </div>
+      <p className="mt-6 border-t border-border pt-5 text-center text-sm text-textSecondary">
+        Don&apos;t have an account?{" "}
+        <Link
+          to="/register"
+          className="font-semibold text-gold underline-offset-4 transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold rounded"
+        >
+          Create your workspace.
+        </Link>
+      </p>
+    </AuthSplitShell>
   );
 }

@@ -51,21 +51,23 @@ class PurchaseBatchService(BaseService):
     def update_purchase_batch(self, instance, validated_data):
         """
         Updates an existing PurchaseBatch.
-        Updates inventory dynamically if package count changes.
+        Locks PurchaseBatch before Inventory to match SaleService lock ordering and prevent races.
         """
-        old_packages = instance.number_of_packages
-        old_weight = instance.total_weight
-        
+        locked_instance = PurchaseBatch.all_objects.select_for_update().get(pk=instance.pk)
+        old_packages = locked_instance.number_of_packages
+        old_weight = locked_instance.total_weight
+
         # Keep track of changes
         changes = {}
         for attr, value in validated_data.items():
-            old_val = getattr(instance, attr)
+            old_val = getattr(locked_instance, attr)
             if old_val != value:
                 changes[attr] = {'old': str(old_val), 'new': str(value)}
-            setattr(instance, attr, value)
-            
-        instance.full_clean()
-        instance.save()
+            setattr(locked_instance, attr, value)
+
+        locked_instance.full_clean()
+        locked_instance.save()
+        instance = locked_instance
         
         if changes:
             PurchaseBatchHistory.objects.create(
@@ -80,21 +82,25 @@ class PurchaseBatchService(BaseService):
         if instance.number_of_packages != old_packages:
             packages_diff = instance.number_of_packages - old_packages
             weight_diff = instance.total_weight - old_weight
-            
-            try:
-                inventory_service = InventoryService(user=self.user)
-                # Ensure the inventory gets correctly adjusted (adding or subtracting difference)
-                # Wait, adjust_stock handles delta, so pass the diff.
-                from business.trading.models import Inventory
-                inventory = Inventory.objects.get(purchase_batch=instance)
+
+            from business.trading.models import Inventory, StockMovement
+            inventory = Inventory.all_objects.select_for_update().filter(purchase_batch=instance, is_deleted=False).first()
+            if inventory is not None:
                 inventory.adjust_stock(
                     packages_delta=packages_diff,
                     weight_delta=weight_diff,
                     movement_type='correction',
-                    notes=f"PurchaseBatch {instance.id} updated packages from {old_packages} to {instance.number_of_packages}"
                 )
-            except Exception as e:
-                # If inventory doesn't exist or other error
-                pass
+                StockMovement.objects.create(
+                    fish=instance.fish,
+                    purchase_batch=instance,
+                    inventory=inventory,
+                    movement_type='correction',
+                    quantity_packages=packages_diff,
+                    weight_kg=weight_diff,
+                    notes=f"PurchaseBatch {instance.id} updated packages from {old_packages} to {instance.number_of_packages}",
+                    company=instance.company,
+                    tenant=instance.tenant,
+                )
 
         return instance

@@ -4,6 +4,9 @@ import Card from "@/components/ui/card";
 import Button from "@/components/ui/button";
 import Skeleton from "@/components/ui/skeleton";
 import { useResponsiveChartWidth } from "./useResponsiveChartWidth";
+import { formatINR as baseFormatINR } from "@/utils/currency";
+
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 export function OutstandingCollectionsChart({ data = [] }) {
   const [hoveredBar, setHoveredBar] = useState(null);

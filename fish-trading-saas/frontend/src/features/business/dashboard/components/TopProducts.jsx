@@ -1,4 +1,5 @@
 import { useTopProducts } from "../hooks/useAnalytics";
+import { formatINR } from "@/utils/currency";
 
 export default function TopProducts() {
   const { data, isLoading, isError, error } = useTopProducts();
@@ -15,7 +16,7 @@ export default function TopProducts() {
           {products.map((row, i) => (
             <li key={row.id || row.name || i} className="flex justify-between py-1 border-b last:border-b-0">
               <span>{row.name}</span>
-              <span className="font-semibold">{row.quantity ?? row.sales} kg <span className="text-gray-400">(₹{row.revenue?.toLocaleString() ?? 0})</span></span>
+              <span className="font-semibold">{row.quantity ?? row.sales} kg <span className="text-gray-400">({formatINR(row.revenue)})</span></span>
             </li>
           ))}
         </ul>

@@ -10,9 +10,9 @@ class IsTenantAdminOrAbove(permissions.BasePermission):
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
             return False
-        if request.user.is_platform_user and is_impersonating(request):
-            return True
-        return request.user.is_tenant_admin or request.user.is_platform_user
+        if request.user.is_platform_user:
+            return bool(is_impersonating(request))
+        return request.user.is_tenant_admin
 
 
 class HasAnyRole(permissions.BasePermission):
@@ -42,19 +42,19 @@ class HasAnyRole(permissions.BasePermission):
 class CanCreateSale(permissions.BasePermission):
     message = "Sales creation access required."
     def has_permission(self, request, view):
-        return check_module_permission(request.user, 'sales', 'edit')
+        return check_module_permission(request.user, 'sales', 'edit', request=request)
 
 
 class CanCreatePurchase(permissions.BasePermission):
     message = "Purchase creation access required."
     def has_permission(self, request, view):
-        return check_module_permission(request.user, 'purchases', 'edit')
+        return check_module_permission(request.user, 'purchases', 'edit', request=request)
 
 
 class CanRecordPayment(permissions.BasePermission):
     message = "Payment recording access required."
     def has_permission(self, request, view):
-        return check_module_permission(request.user, 'payments', 'edit')
+        return check_module_permission(request.user, 'payments', 'edit', request=request)
 
 
 # =====================
@@ -64,28 +64,33 @@ class CanRecordPayment(permissions.BasePermission):
 class CanEditSale(permissions.BasePermission):
     message = "You do not have permission to edit this sale."
     def has_permission(self, request, view):
-        return check_module_permission(request.user, 'sales', 'edit')
+        return check_module_permission(request.user, 'sales', 'edit', request=request)
 
     def has_object_permission(self, request, view, obj):
         if not request.user or not request.user.is_authenticated:
             return False
+        if not check_module_permission(request.user, 'sales', 'edit', request=request):
+            return False
+        obj_branch_id = getattr(obj, 'branch_id', None)
+        if obj_branch_id is not None:
+            from saas_platform.permissions.registry import get_user_branch_ids, is_user_branch_scoped
+            if is_user_branch_scoped(request.user) and obj_branch_id not in get_user_branch_ids(request.user):
+                return False
         if request.user.is_tenant_admin:
             return True
-        if not check_module_permission(request.user, 'sales', 'edit'):
-            return False
-            
+
         from django.utils import timezone
-        if request.user.role in ['trader', 'store']:
+        if getattr(request.user, 'role', None) == 'staff':
             if getattr(obj, 'date', None) != timezone.now().date():
                 return False
-                
+
         return getattr(obj, 'delivery_status', '') != 'delivered' and getattr(obj, 'status', '') != 'locked'
 
 
 class CanEditPayment(permissions.BasePermission):
     message = "You do not have permission to edit this payment."
     def has_permission(self, request, view):
-        return check_module_permission(request.user, 'payments', 'edit')
+        return check_module_permission(request.user, 'payments', 'edit', request=request)
 
     def has_object_permission(self, request, view, obj):
         if not request.user or not request.user.is_authenticated:
@@ -106,7 +111,7 @@ class BaseModulePermission(permissions.BasePermission):
         if not self.module_name:
             return True
         action = getattr(self, 'action_type', 'view')
-        return check_module_permission(request.user, self.module_name, action)
+        return check_module_permission(request.user, self.module_name, action, request=request)
 
 
 class CanViewSales(BaseModulePermission):

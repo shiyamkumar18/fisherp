@@ -1,19 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark" style="color-scheme: dark;">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Fish Trading SaaS</title>
+    <title>FisherP — Seafood Trading &amp; Wholesale Intelligence</title>
+    <link rel="icon" type="image/svg+xml" href="/icons/favicon-192x192.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
     <script>
       (function() {
         try {
-          var theme = localStorage.getItem('theme') || 'system';
-          var isDark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          if (isDark) {
-            document.documentElement.classList.add('dark');
-          } else {
-            document.documentElement.classList.remove('dark');
-          }
+          var root = document.documentElement;
+          root.classList.add('dark');
+          root.style.colorScheme = 'dark';
+          localStorage.setItem('theme', 'dark');
         } catch (e) {}
       })();
     </script>

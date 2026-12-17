@@ -1,13 +1,15 @@
 import { Navigate } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
 import { BusinessDashboard } from "@/components/dashboard/tenant/BusinessDashboard";
+import { isPlatformStaffRole } from "@/features/platform/admin/config/platformRbac";
 
 export default function DashboardPage() {
   const { user, impersonation } = useAuthStore();
-  const isPlatformStaff = ["platform_operator", "platform_support", "platform_super_admin"].includes(user?.role) && !impersonation;
+  const isPlatformStaff =
+    Boolean(user?.is_platform_user || isPlatformStaffRole(user?.role)) && !impersonation;
 
   if (isPlatformStaff) {
-    // Redirect to the new Enterprise Platform Console
+    // Redirect non-impersonating platform users to the Enterprise Platform Console
     return <Navigate to="/admin/dashboard" replace />;
   }
 

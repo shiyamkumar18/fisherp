@@ -1,19 +1,66 @@
 
 from decimal import Decimal
 from datetime import timedelta
+import hashlib
+import json
 from django.utils import timezone
-from django.db.models import Sum, F
+from django.db.models import Count, Sum, F, Q
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated
 
 from .models import DashboardManager
+from .signals import get_dashboard_cache_version
 from business.trading.models import Sale, Inventory, Fish, Buyer, Supplier, PurchaseBatch
 from saas_platform.accounts.permissions import (
     IsPlatformOperator, CanViewFinancials, IsTenantUser, HasAnyRole
 )
 from django.core.cache import cache
+
+
+def _safe_int_param(request, name, default, min_val=1, max_val=365):
+    """Parse bounded integer query parameter without raising 500 on invalid input."""
+    raw = request.query_params.get(name, default)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(min_val, min(value, max_val))
+
+
+def _dashboard_cache_key(user, endpoint, params=None, role_scope="default"):
+    company_id = getattr(user, "company_id", None)
+    if getattr(user, "_impersonating", False) and company_id:
+        tenant_scope = f"c{company_id}"
+    elif getattr(user, "is_superuser", False):
+        tenant_scope = "super"
+    elif company_id:
+        from saas_platform.permissions.registry import get_user_branch_ids, is_user_branch_scoped
+        if is_user_branch_scoped(user):
+            branch_tag = "-".join(str(b) for b in sorted(get_user_branch_ids(user))) or "none"
+            tenant_scope = f"c{company_id}:b{branch_tag}"
+        else:
+            tenant_scope = f"c{company_id}"
+    else:
+        tenant_scope = f"u{user.id}"
+    ver = get_dashboard_cache_version(company_id)
+    if params:
+        encoded = json.dumps(params, sort_keys=True, default=str)
+        param_hash = hashlib.md5(encoded.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
+    else:
+        param_hash = "base"
+    return f"dash:{tenant_scope}:v{ver}:{endpoint}:{role_scope}:{param_hash}"
+
+
+def _cached_dashboard_data(user, endpoint, builder_fn, params=None, role_scope="default", ttl=60):
+    key = _dashboard_cache_key(user, endpoint, params=params, role_scope=role_scope)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    data = builder_fn()
+    cache.set(key, data, ttl)
+    return data
 
 
 # Simple API for /dashboard/ (SaaS frontend quick stats)
@@ -26,24 +73,31 @@ class DashboardView(APIView):
         if not company:
             return Response({"error": "No company assigned to user."}, status=400)
 
-        total_orders = Sale.objects.filter(company=company).count()
-        revenue = Sale.objects.filter(company=company).aggregate(total=Sum('total_revenue'))['total'] or 0
-        suppliers = Supplier.objects.filter(company=company).count()
+        def _build():
+            sale_stats = Sale.objects.filter(
+                company=company,
+                is_deleted=False,
+                is_returned=False,
+            ).exclude(status='cancelled').aggregate(
+                total_orders=Count('id'),
+                revenue=Sum('total_revenue'),
+            )
+            suppliers = Supplier.objects.filter(company=company, is_deleted=False).count()
+            return {
+                "total_orders": sale_stats['total_orders'] or 0,
+                "revenue": sale_stats['revenue'] or Decimal('0.00'),
+                "suppliers": suppliers,
+            }
 
-        return Response({
-            "total_orders": total_orders,
-            "revenue": revenue,
-            "suppliers": suppliers
-        })
+        return Response(_cached_dashboard_data(user, "quick_stats", _build))
 
 
-
-def _tenant_scope_kwargs(user):
+def _tenant_scope_kwargs(user, model=None):
+    if getattr(user, '_impersonating', False) and getattr(user, 'company', None):
+        return {'company': user.company}
     if user.is_superuser:
         return {}
-    if getattr(user, '_impersonating', False) and user.company:
-        return {'company': user.company}
-    if user.is_platform_user:
+    if getattr(user, 'is_platform_user', False):
         return {'pk__isnull': True}
     if user.company_id:
         return {'company': user.company}
@@ -81,7 +135,9 @@ class FinancialOverviewView(APIView):
 
         # Trader sees a sales-focused company view.
         if user.is_sales_staff:
-            data = DashboardManager.get_today_summary(user)
+            data = _cached_dashboard_data(
+                user, "financial_overview", lambda: DashboardManager.get_today_summary(user), role_scope="trader"
+            )
             return Response({
                 'role': 'trader',
                 'today_sales': data.get('total_sales_amount', 0),
@@ -92,20 +148,46 @@ class FinancialOverviewView(APIView):
 
         # Store sees a purchase and stock-focused company view.
         if user.is_store_accounts:
-            summary = DashboardManager.get_today_summary(user)
-            inventory = DashboardManager.get_inventory_overview(user)
-            return Response({
-                'role': 'store',
-                'today_purchases': summary.get('total_purchase_amount', 0),
-                'purchase_count': summary.get('purchase_count', 0),
-                'total_packages': inventory.get('total_packages', 0),
-                'low_stock_items': inventory.get('low_stock_items', []),
-                'message': 'Inventory-focused dashboard view'
-            })
+            def _build_store():
+                summary = DashboardManager.get_today_summary(user)
+                inventory = DashboardManager.get_inventory_overview(user)
+                return {
+                    'role': 'store',
+                    'today_purchases': summary.get('total_purchase_amount', 0),
+                    'purchase_count': summary.get('purchase_count', 0),
+                    'total_packages': inventory.get('total_packages', 0),
+                    'low_stock_items': inventory.get('low_stock_items', []),
+                    'message': 'Inventory-focused dashboard view'
+                }
+
+            return Response(
+                _cached_dashboard_data(user, "financial_overview", _build_store, role_scope="store")
+            )
 
         if user.is_tenant_admin or user.is_accountant:
-            data = DashboardManager.get_financial_overview(request.user)
+            data = _cached_dashboard_data(
+                user, "financial_overview", lambda: DashboardManager.get_financial_overview(user), role_scope="finance"
+            )
             return Response(data)
+
+        if user.is_operations_manager or user.is_branch_manager:
+            def _build_ops():
+                summary = DashboardManager.get_today_summary(user)
+                inv = DashboardManager.get_inventory_overview(user)
+                return {
+                    'role': 'operations',
+                    'today_sales': summary.get('total_sales_amount', 0),
+                    'today_purchases': summary.get('total_purchase_amount', 0),
+                    'sale_count': summary.get('sale_count', 0),
+                    'purchase_count': summary.get('purchase_count', 0),
+                    'total_packages': inv.get('total_packages', 0),
+                    'low_stock_items': inv.get('low_stock_items', []),
+                    'message': 'Operations dashboard view',
+                }
+
+            return Response(
+                _cached_dashboard_data(user, "financial_overview", _build_ops, role_scope="operations")
+            )
 
         return Response(
             {'error': 'Access denied'},
@@ -118,9 +200,7 @@ class SalesTrendView(RoleRestrictedAPIView):
     role_flags = ('is_tenant_admin', 'is_accountant', 'is_sales_staff')
     
     def get(self, request):
-        days = int(request.query_params.get('days', 7))
-        if days > 90:
-            days = 90  # Limit to 90 days max
+        days = _safe_int_param(request, 'days', 7, min_val=1, max_val=90)
         
         # Extract filter parameters
         filters = {
@@ -142,9 +222,14 @@ class FishSalesTrendView(RoleRestrictedAPIView):
     role_flags = ('is_tenant_admin', 'is_accountant', 'is_sales_staff', 'is_store_accounts')
     
     def get(self, request):
-        days = min(int(request.query_params.get('days', 14)), 90)
-        limit = min(int(request.query_params.get('limit', 5)), 10)
-        data = DashboardManager.get_fish_sales_trend(request.user, days, limit)
+        days = _safe_int_param(request, 'days', 14, min_val=1, max_val=90)
+        limit = _safe_int_param(request, 'limit', 5, min_val=1, max_val=10)
+        data = _cached_dashboard_data(
+            request.user,
+            "fish_sales_trend",
+            lambda: DashboardManager.get_fish_sales_trend(request.user, days, limit),
+            params={"days": days, "limit": limit},
+        )
         return Response(data)
 
 
@@ -153,8 +238,13 @@ class OutstandingCollectionsTrendView(RoleRestrictedAPIView):
     role_flags = ('is_tenant_admin', 'is_accountant', 'is_sales_staff')
     
     def get(self, request):
-        limit = min(int(request.query_params.get('limit', 10)), 20)
-        data = DashboardManager.get_outstanding_collections(request.user, limit)
+        limit = _safe_int_param(request, 'limit', 10, min_val=1, max_val=20)
+        data = _cached_dashboard_data(
+            request.user,
+            "outstanding_collections",
+            lambda: DashboardManager.get_outstanding_collections(request.user, limit),
+            params={"limit": limit},
+        )
         return Response(data)
 
 
@@ -163,7 +253,11 @@ class InventoryHealthView(RoleRestrictedAPIView):
     role_flags = ('is_tenant_admin', 'is_store_accounts', 'is_sales_staff')
     
     def get(self, request):
-        data = DashboardManager.get_inventory_health(request.user)
+        data = _cached_dashboard_data(
+            request.user,
+            "inventory_health",
+            lambda: DashboardManager.get_inventory_health(request.user),
+        )
         return Response(data)
 
 
@@ -172,8 +266,13 @@ class DailyPurchaseVsSalesView(RoleRestrictedAPIView):
     role_flags = ('is_tenant_admin', 'is_store_accounts', 'is_sales_staff')
     
     def get(self, request):
-        days = min(int(request.query_params.get('days', 14)), 30)
-        data = DashboardManager.get_daily_purchase_vs_sales(request.user, days)
+        days = _safe_int_param(request, 'days', 14, min_val=1, max_val=30)
+        data = _cached_dashboard_data(
+            request.user,
+            "daily_purchase_vs_sales",
+            lambda: DashboardManager.get_daily_purchase_vs_sales(request.user, days),
+            params={"days": days},
+        )
         return Response(data)
 
 
@@ -182,8 +281,13 @@ class PaymentCollectionTrendView(RoleRestrictedAPIView):
     role_flags = ('is_tenant_admin', 'is_accountant')
     
     def get(self, request):
-        days = min(int(request.query_params.get('days', 30)), 90)
-        data = DashboardManager.get_payment_collection_trend(request.user, days)
+        days = _safe_int_param(request, 'days', 30, min_val=1, max_val=90)
+        data = _cached_dashboard_data(
+            request.user,
+            "payment_collection_trend",
+            lambda: DashboardManager.get_payment_collection_trend(request.user, days),
+            params={"days": days},
+        )
         return Response(data)
 
 
@@ -192,8 +296,13 @@ class MarketPriceTrendView(RoleRestrictedAPIView):
     role_flags = ('is_tenant_admin', 'is_sales_staff', 'is_store_accounts')
     
     def get(self, request):
-        days = min(int(request.query_params.get('days', 14)), 30)
-        data = DashboardManager.get_market_price_trend(request.user, days)
+        days = _safe_int_param(request, 'days', 14, min_val=1, max_val=30)
+        data = _cached_dashboard_data(
+            request.user,
+            "market_price_trend",
+            lambda: DashboardManager.get_market_price_trend(request.user, days),
+            params={"days": days},
+        )
         return Response(data)
 
 
@@ -202,9 +311,7 @@ class MonthlyRevenueComparisonView(APIView):
     permission_classes = [permissions.IsAuthenticated, CanViewFinancials]
     
     def get(self, request):
-        months = int(request.query_params.get('months', 6))
-        if months > 12:
-            months = 12
+        months = _safe_int_param(request, 'months', 6, min_val=1, max_val=12)
         data = DashboardManager.get_monthly_revenue_comparison(request.user, months)
         return Response(data)
 
@@ -214,7 +321,7 @@ class ProfitMarginTrendView(APIView):
     permission_classes = [permissions.IsAuthenticated, CanViewFinancials]
     
     def get(self, request):
-        days = min(int(request.query_params.get('days', 30)), 365)
+        days = _safe_int_param(request, 'days', 30, min_val=1, max_val=365)
         data = DashboardManager.get_profit_margin_trend(request.user, days)
         return Response(data)
 
@@ -224,7 +331,7 @@ class TopBuyersView(RoleRestrictedAPIView):
     role_flags = ('is_tenant_admin', 'is_accountant', 'is_sales_staff')
     
     def get(self, request):
-        limit = min(int(request.query_params.get('limit', 5)), 100)
+        limit = _safe_int_param(request, 'limit', 5, min_val=1, max_val=100)
         data = DashboardManager.get_top_buyers(request.user, limit)
         return Response(data)
 
@@ -234,8 +341,13 @@ class TopFishView(RoleRestrictedAPIView):
     role_flags = ('is_tenant_admin', 'is_accountant', 'is_sales_staff')
     
     def get(self, request):
-        limit = min(int(request.query_params.get('limit', 5)), 100)
-        data = DashboardManager.get_top_fish_by_sales(request.user, limit)
+        limit = _safe_int_param(request, 'limit', 5, min_val=1, max_val=100)
+        data = _cached_dashboard_data(
+            request.user,
+            "top_fish",
+            lambda: DashboardManager.get_top_fish_by_sales(request.user, limit),
+            params={"limit": limit},
+        )
         return Response(data)
 
 
@@ -257,7 +369,7 @@ class ProfitLossReceivableView(APIView):
     permission_classes = [permissions.IsAuthenticated, CanViewFinancials]
 
     def get(self, request):
-        days = min(int(request.query_params.get('days', 30)), 365)
+        days = _safe_int_param(request, 'days', 30, min_val=1, max_val=365)
         period = request.query_params.get('period', 'day')
         if period not in ('day', 'week', 'month'):
             period = 'day'
@@ -279,8 +391,8 @@ class FishDemandTrendView(APIView):
     permission_classes = [permissions.IsAuthenticated, CanViewFinancials]
 
     def get(self, request):
-        days = min(int(request.query_params.get('days', 14)), 90)
-        limit = min(int(request.query_params.get('limit', 5)), 10)
+        days = _safe_int_param(request, 'days', 14, min_val=1, max_val=90)
+        limit = _safe_int_param(request, 'limit', 5, min_val=1, max_val=10)
         data = DashboardManager.get_fish_demand_trend(request.user, days, limit)
         return Response(data)
 
@@ -317,8 +429,13 @@ class PaymentCashflowView(APIView):
     permission_classes = [permissions.IsAuthenticated, CanViewFinancials]
     
     def get(self, request):
-        days = min(int(request.query_params.get('days', 30)), 365)
-        data = DashboardManager.get_payment_cashflow(request.user, days)
+        days = _safe_int_param(request, 'days', 30, min_val=1, max_val=365)
+        data = _cached_dashboard_data(
+            request.user,
+            "payment_cashflow",
+            lambda: DashboardManager.get_payment_cashflow(request.user, days),
+            params={"days": days},
+        )
         return Response(data)
 
 
@@ -327,7 +444,11 @@ class PaymentSummaryView(APIView):
     permission_classes = [permissions.IsAuthenticated, CanViewFinancials]
     
     def get(self, request):
-        data = DashboardManager.get_payment_summary(request.user)
+        data = _cached_dashboard_data(
+            request.user,
+            "payment_summary",
+            lambda: DashboardManager.get_payment_summary(request.user),
+        )
         return Response(data)
 
 
@@ -336,8 +457,13 @@ class CreditCustomersView(APIView):
     permission_classes = [permissions.IsAuthenticated, CanViewFinancials]
     
     def get(self, request):
-        limit = min(int(request.query_params.get('limit', 10)), 100)
-        data = DashboardManager.get_credit_customers(request.user, limit)
+        limit = _safe_int_param(request, 'limit', 10, min_val=1, max_val=100)
+        data = _cached_dashboard_data(
+            request.user,
+            "credit_customers",
+            lambda: DashboardManager.get_credit_customers(request.user, limit),
+            params={"limit": limit},
+        )
         return Response(data)
 
 
@@ -346,7 +472,11 @@ class OperationalDashboardView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsTenantUser, CanViewFinancials]
     
     def get(self, request):
-        data = DashboardManager.get_operational_dashboard(request.user)
+        data = _cached_dashboard_data(
+            request.user,
+            "operational",
+            lambda: DashboardManager.get_operational_dashboard(request.user),
+        )
         return Response(data)
 
 
@@ -355,7 +485,11 @@ class RiskAlertsView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsTenantUser, CanViewFinancials]
     
     def get(self, request):
-        data = DashboardManager.get_risk_alerts(request.user)
+        data = _cached_dashboard_data(
+            request.user,
+            "risk_alerts",
+            lambda: DashboardManager.get_risk_alerts(request.user),
+        )
         return Response(data)
 
 
@@ -532,15 +666,17 @@ class TenantAdminDashboardView(APIView):
         scope = _tenant_scope_kwargs(user)
         company_id = user.company_id if hasattr(user, 'company_id') else 'none'
         
-        # Build cache key based on tenant and filters
-        cache_key = f"dashboard_tenant_admin_{company_id}"
-        if request.META.get('QUERY_STRING'):
-            cache_key += f"_{hash(request.META.get('QUERY_STRING'))}"
-            
+        # Build versioned cache key based on tenant and filters
+        cache_key = _dashboard_cache_key(
+            user,
+            "tenant_admin_visual",
+            params=request.META.get('QUERY_STRING') or None,
+        )
+
         cached_data = cache.get(cache_key)
         if cached_data:
             return Response(cached_data)
-            
+
         # Extract filter parameters
         filters = {
             'date_from': request.query_params.get('date_from'),
@@ -551,29 +687,19 @@ class TenantAdminDashboardView(APIView):
             'batch_id': request.query_params.get('batch_id'),
             'payment_status': request.query_params.get('payment_status'),
         }
-        
+
         # Remove None values
         filters = {k: v for k, v in filters.items() if v is not None}
-        
+
         # Get all required data
         today = timezone.now().date()
-        
-        # KPI Cards
-        # Get from rollup for speed
-        from business.dashboard.models import DailySalesSummary, DailyPurchaseSummary, DailyInventorySummary
-        sales_summary = DailySalesSummary.objects.filter(company_id=user.company_id, date=today).first() if user.company_id else None
-        
-        today_sales_amount = sales_summary.total_revenue if sales_summary else Decimal('0.00')
-        today_profit = sales_summary.total_profit if sales_summary else Decimal('0.00')
-        
-        # Receivables (pending payments)
-        receivables = DailySalesSummary.objects.filter(
-            company_id=user.company_id
-        ).aggregate(total=Sum('pending_amount'))['total'] or Decimal('0.00') if user.company_id else Decimal('0.00')
-        
-        # Inventory Value
-        inventory_summary = DailyInventorySummary.objects.filter(company_id=user.company_id, date=today).first() if user.company_id else None
-        inventory_value = inventory_summary.stock_value if inventory_summary else Decimal('0.00')
+
+        # Live KPI Cards (fast indexed tenant aggregates)
+        overview = DashboardManager.get_financial_overview(user)
+        today_sales_amount = overview['today_sales']
+        today_profit = overview['today_profit']
+        receivables = overview['outstanding_receivables']
+        inventory_value = overview['inventory_value']
         
         # Pie Chart: Sales by Fish Type
         top_fish = DashboardManager.get_top_fish_by_sales(user, 10)
@@ -597,6 +723,7 @@ class TenantAdminDashboardView(APIView):
             remaining_packages__gt=0
         ).values('fish__name', 'purchase_batch__batch_number', 'expiry_date', 'remaining_packages')[:5]
         
+        expiring_list = list(expiring_batches)
         response_data = {
             'role': 'tenant_admin',
             'kpi': {
@@ -622,8 +749,8 @@ class TenantAdminDashboardView(APIView):
                 'data': monthly_data,
             },
             'alerts': {
-                'expiring_batches': list(expiring_batches),
-                'expiring_count': len(list(expiring_batches)),
+                'expiring_batches': expiring_list,
+                'expiring_count': len(expiring_list),
             },
             'applied_filters': filters,
         }
@@ -754,3 +881,160 @@ class FilterOptionsView(APIView):
             'suppliers': list(suppliers),
             'batches': list(batches),
         })
+
+
+class DashboardWorkspaceBundleView(APIView):
+    """
+    Combined critical overview endpoint for the tenant dashboard.
+    Replaces 5 parallel HTTP calls on initial load while honoring role & tenant boundaries.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsTenantUser]
+
+    def get(self, request):
+        user = request.user
+        from saas_platform.accounts.permissions import is_impersonating
+        if getattr(user, 'is_platform_user', False) and not is_impersonating(request):
+            return Response(
+                {'error': 'Platform users cannot access tenant business dashboards directly.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        role_scope = (
+            "finance"
+            if (user.is_tenant_admin or user.is_accountant)
+            else ("trader" if user.is_sales_staff else ("store" if user.is_store_accounts else "other"))
+        )
+
+        def _build_bundle():
+            if user.is_sales_staff:
+                summary = DashboardManager.get_today_summary(user)
+                financial = {
+                    'role': 'trader',
+                    'today_sales': summary.get('total_sales_amount', 0),
+                    'sale_count': summary.get('sale_count', 0),
+                    'pending_sales_amount': summary.get('pending_sales_amount', 0),
+                }
+            elif user.is_store_accounts:
+                summary = DashboardManager.get_today_summary(user)
+                inv = DashboardManager.get_inventory_overview(user)
+                financial = {
+                    'role': 'store',
+                    'today_purchases': summary.get('total_purchase_amount', 0),
+                    'purchase_count': summary.get('purchase_count', 0),
+                    'total_packages': inv.get('total_packages', 0),
+                    'low_stock_items': inv.get('low_stock_items', []),
+                }
+            elif user.is_tenant_admin or user.is_accountant:
+                financial = DashboardManager.get_financial_overview(user)
+            else:
+                financial = {}
+
+            can_fin = bool(user.is_tenant_admin or user.is_accountant)
+            operational = DashboardManager.get_operational_dashboard(user) if can_fin else {}
+            risk_alerts = DashboardManager.get_risk_alerts(user) if can_fin else []
+            top_fish = (
+                DashboardManager.get_top_fish_by_sales(user, 5)
+                if (can_fin or user.is_sales_staff)
+                else []
+            )
+
+            recent_sales = []
+            if can_fin or user.is_sales_staff or user.is_operations_manager or user.is_branch_manager:
+                from business.trading.serializers import SaleSerializer
+
+                sales_qs = (
+                    DashboardManager._active_sales(user)
+                    .select_related('batch', 'batch__fish', 'buyer', 'tenant', 'company')
+                    .order_by('-date', '-created_at')[:10]
+                )
+                recent_sales = SaleSerializer(sales_qs, many=True, context={'request': request}).data
+
+            return {
+                'financial': financial,
+                'operational': operational,
+                'top_fish': top_fish,
+                'recent_sales': recent_sales,
+                'risk_alerts': risk_alerts,
+            }
+
+        data = _cached_dashboard_data(
+            user, "workspace_bundle", _build_bundle, role_scope=role_scope
+        )
+        return Response(data)
+
+
+class DashboardChartsBundleView(APIView):
+    """
+    Combined secondary analytics charts endpoint for the tenant dashboard.
+    Replaces 6 separate chart HTTP calls while honoring per-chart role permissions.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsTenantUser]
+
+    def get(self, request):
+        user = request.user
+        from saas_platform.accounts.permissions import is_impersonating
+        if getattr(user, 'is_platform_user', False) and not is_impersonating(request):
+            return Response(
+                {'error': 'Platform users cannot access tenant business dashboards directly.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        try:
+            days = max(1, min(int(request.query_params.get('days', 14)), 90))
+        except (TypeError, ValueError):
+            days = 14
+
+        role_scope = (
+            "finance"
+            if (user.is_tenant_admin or user.is_accountant)
+            else ("trader" if user.is_sales_staff else ("store" if user.is_store_accounts else "other"))
+        )
+
+        def _build_charts():
+            is_admin = bool(user.is_tenant_admin)
+            is_acct = bool(user.is_accountant)
+            is_sales = bool(user.is_sales_staff)
+            is_store = bool(user.is_store_accounts)
+
+            chart_days = min(days, 30)
+            return {
+                'fish_sales_trend': (
+                    DashboardManager.get_fish_sales_trend(user, days, 5)
+                    if (is_admin or is_acct or is_sales or is_store)
+                    else []
+                ),
+                'outstanding_collections': (
+                    DashboardManager.get_outstanding_collections(user, 10)
+                    if (is_admin or is_acct or is_sales)
+                    else []
+                ),
+                'inventory_health': (
+                    DashboardManager.get_inventory_health(user)
+                    if (is_admin or is_store or is_sales)
+                    else []
+                ),
+                'daily_purchase_vs_sales': (
+                    DashboardManager.get_daily_purchase_vs_sales(user, chart_days)
+                    if (is_admin or is_store or is_sales)
+                    else []
+                ),
+                'payment_collection_trend': (
+                    DashboardManager.get_payment_collection_trend(user, 30)
+                    if (is_admin or is_acct)
+                    else []
+                ),
+                'market_price_trend': (
+                    DashboardManager.get_market_price_trend(user, chart_days)
+                    if (is_admin or is_sales or is_store)
+                    else []
+                ),
+            }
+
+        data = _cached_dashboard_data(
+            user,
+            "charts_bundle",
+            _build_charts,
+            params={"days": days},
+            role_scope=role_scope,
+        )
+        return Response(data)

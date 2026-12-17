@@ -19,7 +19,7 @@ class SubscriptionService:
         """
         if not company:
             return None
-        return Subscription.objects.filter(
+        return Subscription.objects.select_related('tier').filter(
             company=company,
             status__in=['active', 'pending']  # grace period consideration
         ).order_by('-created_at').first()
@@ -152,6 +152,46 @@ class SubscriptionService:
                 entitlements.add(feature_code)
 
         return sorted(list(entitlements))
+
+    @staticmethod
+    def get_entitlements_summary(company) -> tuple:
+        """
+        Return (entitlements, status) in a single subscription lookup.
+        """
+        if not company:
+            return ([], 'inactive')
+
+        subscription = SubscriptionService.get_active_subscription(company)
+        if not subscription or subscription.status == 'expired':
+            return ([], 'expired' if subscription else 'inactive')
+
+        entitlements = set()
+        tier = subscription.tier
+        for feature_code, field_name in LEGACY_TIER_MAPPING.items():
+            if hasattr(tier, field_name) and getattr(tier, field_name) is True:
+                entitlements.add(feature_code)
+
+        if subscription.enabled_features:
+            for feature_code, is_enabled in subscription.enabled_features.items():
+                if is_enabled:
+                    entitlements.add(feature_code)
+                else:
+                    entitlements.discard(feature_code)
+
+        addon_types = SubscriptionAddOnPurchase.objects.filter(
+            subscription=subscription, status='active'
+        ).values_list('addon__addon_type', flat=True)
+        reverse_addon_mapping = {
+            "voice_entry": "voice_ai",
+            "ai_analytics": "analytics",
+            "advanced_reporting": "advanced_reports",
+            "sms_alerts": "whatsapp",
+        }
+        for addon_type in addon_types:
+            if addon_type:
+                entitlements.add(reverse_addon_mapping.get(addon_type, addon_type))
+
+        return (sorted(list(entitlements)), subscription.status)
 
     @staticmethod
     def check_quota(company, quota_code, amount=1) -> bool:

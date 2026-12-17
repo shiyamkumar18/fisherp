@@ -25,6 +25,10 @@ const djangoTarget = DJANGO_URL ? new URL(DJANGO_URL) : null;
 // Optional Unix socket path for non-Compose local development.
 const DJANGO_SOCK = process.env.DJANGO_SOCK || "/tmp/fisherp-django.sock";
 
+const keepAliveAgent = djangoTarget
+  ? new http.Agent({ keepAlive: true, maxSockets: 32, keepAliveMsecs: 15000 })
+  : undefined;
+
 /**
  * Proxy Django routes over Docker's service network, or use the development
  * Unix socket when VITE_DJANGO_URL is not configured.
@@ -62,12 +66,15 @@ function djangoUnixSocketProxy() {
             ? {
                 hostname: djangoTarget.hostname,
                 port: djangoTarget.port || 80,
+                agent: keepAliveAgent,
               }
             : { socketPath: DJANGO_SOCK }),
           path: req.url,
           method: req.method,
           headers: {
             ...req.headers,
+            "x-forwarded-host": req.headers.host || "",
+            "x-forwarded-proto": "http",
             host: djangoTarget?.host || "localhost",
           },
         };

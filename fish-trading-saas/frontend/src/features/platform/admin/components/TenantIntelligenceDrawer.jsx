@@ -3,7 +3,9 @@ import { X, Building, Server, Shield, Activity, DollarSign, ArrowRight, Loader2,
 import { api } from "@/services/core/apiClient";
 import { platformService } from "@/services/platformService";
 import clsx from "clsx";
+import { formatINR } from "@/utils/currency";
 import { motion, AnimatePresence } from "framer-motion";
+import { AdminButton, AdminStatusPill } from "./AdminUi";
 
 function ImpersonateBtn({ tenantId }) {
   const [loading, setLoading] = useState(false);
@@ -16,18 +18,16 @@ function ImpersonateBtn({ tenantId }) {
       window.location.href = "/dashboard";
     } catch (err) {
       alert(err?.message || "Failed to start impersonation");
-    } finally { setLoading(false); }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <button
-      onClick={handleClick}
-      disabled={loading}
-      className="py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-2"
-    >
+    <AdminButton variant="primary" size="md" onClick={handleClick} disabled={loading} className="w-full">
       {loading ? <Loader2 size={14} className="animate-spin" /> : <ArrowRight size={14} />}
-      {loading ? "Starting…" : "Impersonate"}
-    </button>
+      <span>{loading ? "Starting..." : "Impersonate"}</span>
+    </AdminButton>
   );
 }
 
@@ -38,23 +38,21 @@ function SuspendBtn({ tenantId, onClose }) {
     if (!window.confirm("Suspend this tenant? Their users will be locked out.")) return;
     setLoading(true);
     try {
-      await api.post(`/platform/tenants/${tenantId}/suspend/`, { reason: "Admin suspension" });
+      await api.post(`/platform/tenants/${tenantId}/suspend/`, { action: "suspend", reason: "Admin suspension" });
       alert("Tenant suspended.");
       onClose();
     } catch (err) {
       alert(err?.response?.data?.error || "Failed to suspend tenant");
-    } finally { setLoading(false); }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <button
-      onClick={handleClick}
-      disabled={loading}
-      className="py-2.5 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-rose-400 rounded-lg text-sm font-medium transition-colors border border-rose-500/20 flex items-center justify-center gap-2"
-    >
+    <AdminButton variant="danger" size="md" onClick={handleClick} disabled={loading} className="w-full">
       {loading ? <Loader2 size={14} className="animate-spin" /> : <AlertTriangle size={14} />}
-      {loading ? "Suspending…" : "Suspend Account"}
-    </button>
+      <span>{loading ? "Suspending..." : "Suspend Account"}</span>
+    </AdminButton>
   );
 }
 
@@ -65,8 +63,9 @@ export default function TenantIntelligenceDrawer({ tenantId, onClose }) {
   useEffect(() => {
     if (!tenantId) return;
     setLoading(true);
-    api.get(`/platform/enterprise/tenant/${tenantId}/intelligence/`)
-      .then(r => setData(r.data))
+    api
+      .get(`/platform/enterprise/tenant/${tenantId}/intelligence/`)
+      .then((r) => setData(r.data))
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [tenantId]);
@@ -86,108 +85,114 @@ export default function TenantIntelligenceDrawer({ tenantId, onClose }) {
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
-            transition={{ type: "spring", damping: 25, stiffness: 200 }}
-            className="fixed right-0 top-0 h-full w-[500px] bg-[#111] border-l border-white/10 z-50 shadow-2xl flex flex-col"
+            transition={{ type: "spring", damping: 28, stiffness: 260 }}
+            className="fixed right-0 top-0 h-full w-full max-w-[500px] bg-adminCard border-l border-adminBorder z-50 shadow-2xl flex flex-col"
           >
             {/* Header */}
-            <div className="flex items-center justify-between p-6 border-b border-white/10 bg-[#161616]">
-              <div className="flex items-center gap-4">
-                <div className="h-10 w-10 rounded-lg bg-gradient-to-br from-indigo-500/20 to-purple-600/20 border border-indigo-500/30 flex items-center justify-center">
-                  <Building size={20} className="text-indigo-400" />
+            <div className="flex items-center justify-between p-5 border-b border-adminBorder bg-adminElevated shrink-0">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="h-10 w-10 rounded-xl bg-adminAccentSoft border border-adminAccent/35 flex items-center justify-center shrink-0">
+                  <Building size={18} className="text-adminAccentStrong" />
                 </div>
-                <div>
-                  <h2 className="text-lg font-bold text-white">
-                    {loading ? "Loading..." : data?.tenant?.name}
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-adminText truncate">
+                    {loading ? "Loading workspace..." : data?.tenant?.name}
                   </h2>
-                  <p className="text-xs text-slate-400 font-mono">
-                    ID: {tenantId} • Joined {data?.tenant?.created_at ? new Date(data.tenant.created_at).toLocaleDateString() : '...'}
+                  <p className="text-[11px] text-adminMuted font-mono truncate">
+                    ID: {tenantId} • Joined{" "}
+                    {data?.tenant?.created_at ? new Date(data.tenant.created_at).toLocaleDateString() : "..."}
                   </p>
                 </div>
               </div>
-              <button onClick={onClose} className="p-2 text-slate-400 hover:text-white hover:bg-white/10 rounded-full transition-colors">
-                <X size={20} />
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close drawer"
+                className="p-2 text-adminMuted hover:text-adminText hover:bg-adminHover rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                <X size={18} />
               </button>
             </div>
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-thin scrollbar-thumb-white/10">
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 custom-scrollbar">
               {loading ? (
-                <div className="flex justify-center py-12"><Activity className="animate-spin text-indigo-500" /></div>
+                <div className="space-y-4 animate-pulse">
+                  <div className="h-28 rounded-xl bg-adminElevated" />
+                  <div className="h-36 rounded-xl bg-adminElevated" />
+                  <div className="h-28 rounded-xl bg-adminElevated" />
+                </div>
               ) : data ? (
                 <>
                   {/* Subscription Box */}
-                  <div className="bg-[#1a1a1a] rounded-xl p-5 border border-white/5">
-                    <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-                      <DollarSign size={16} className="text-emerald-400" /> Subscription Health
+                  <div className="bg-adminElevated/50 rounded-xl p-4 border border-adminBorder">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-adminMuted mb-3 flex items-center gap-2">
+                      <DollarSign size={14} className="text-adminSuccess" /> Subscription Health
                     </h3>
                     {data.subscription ? (
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-3 gap-3">
                         <div>
-                          <p className="text-xs text-slate-500 mb-1">Plan</p>
-                          <p className="text-sm font-medium text-slate-200">{data.subscription.tier}</p>
+                          <p className="text-[11px] text-adminMuted mb-0.5">Plan</p>
+                          <p className="text-sm font-semibold text-adminText capitalize">{data.subscription.tier}</p>
                         </div>
                         <div>
-                          <p className="text-xs text-slate-500 mb-1">Status</p>
-                          <p className={clsx("text-sm font-medium", data.subscription.status === 'active' ? "text-emerald-400" : "text-rose-400")}>
-                            {data.subscription.status.toUpperCase()}
-                          </p>
+                          <p className="text-[11px] text-adminMuted mb-0.5">Status</p>
+                          <AdminStatusPill status={data.subscription.status} />
                         </div>
                         <div>
-                          <p className="text-xs text-slate-500 mb-1">MRR</p>
-                          <p className="text-sm font-medium text-slate-200">₹{data.subscription.mrr}</p>
+                          <p className="text-[11px] text-adminMuted mb-0.5">MRR</p>
+                          <p className="text-sm font-mono font-bold text-adminAccentStrong">{formatINR(data.subscription.mrr)}</p>
                         </div>
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-500">No active subscription found.</p>
+                      <p className="text-xs text-adminMuted">No active subscription found.</p>
                     )}
                   </div>
 
                   {/* Usage Metrics */}
-                  <div className="bg-[#1a1a1a] rounded-xl p-5 border border-white/5">
-                    <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-                      <Server size={16} className="text-blue-400" /> Platform Usage
+                  <div className="bg-adminElevated/50 rounded-xl p-4 border border-adminBorder">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-adminMuted mb-3 flex items-center gap-2">
+                      <Server size={14} className="text-adminInfo" /> Platform Usage
                     </h3>
-                    <div className="grid grid-cols-2 gap-y-4 gap-x-4">
-                      <div className="bg-black/30 p-3 rounded-lg border border-white/5">
-                        <p className="text-xs text-slate-500 mb-1">Branches</p>
-                        <p className="text-xl font-bold text-white">{data.metrics.branches}</p>
-                      </div>
-                      <div className="bg-black/30 p-3 rounded-lg border border-white/5">
-                        <p className="text-xs text-slate-500 mb-1">Staff Users</p>
-                        <p className="text-xl font-bold text-white">{data.metrics.staff}</p>
-                      </div>
-                      <div className="bg-black/30 p-3 rounded-lg border border-white/5">
-                        <p className="text-xs text-slate-500 mb-1">Purchase Orders</p>
-                        <p className="text-xl font-bold text-white">{data.metrics.purchases}</p>
-                      </div>
-                      <div className="bg-black/30 p-3 rounded-lg border border-white/5">
-                        <p className="text-xs text-slate-500 mb-1">Sales Orders</p>
-                        <p className="text-xl font-bold text-white">{data.metrics.sales}</p>
-                      </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      {[
+                        { label: "Branches", val: data.metrics.branches },
+                        { label: "Staff Users", val: data.metrics.staff },
+                        { label: "Purchase Orders", val: data.metrics.purchases },
+                        { label: "Sales Orders", val: data.metrics.sales },
+                      ].map((m) => (
+                        <div key={m.label} className="bg-adminInput p-3 rounded-lg border border-adminBorder">
+                          <p className="text-[11px] text-adminMuted mb-0.5">{m.label}</p>
+                          <p className="text-lg font-extrabold text-adminText tabular-nums">{m.val}</p>
+                        </div>
+                      ))}
                     </div>
                   </div>
 
                   {/* Security Events */}
-                  <div className="bg-[#1a1a1a] rounded-xl p-5 border border-white/5">
-                    <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-                      <Shield size={16} className="text-rose-400" /> Recent Security Events
+                  <div className="bg-adminElevated/50 rounded-xl p-4 border border-adminBorder">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-adminMuted mb-3 flex items-center gap-2">
+                      <Shield size={14} className="text-adminDanger" /> Recent Security Events
                     </h3>
                     {data.security_events.length > 0 ? (
-                      <div className="space-y-3">
+                      <div className="space-y-2.5">
                         {data.security_events.map((ev, i) => (
-                          <div key={i} className="flex items-center justify-between p-2 rounded bg-rose-500/5 border border-rose-500/10">
-                            <div>
-                              <p className="text-xs font-medium text-rose-300">{ev.action}</p>
-                              <p className="text-[10px] text-slate-500">{new Date(ev.timestamp).toLocaleString()}</p>
+                          <div
+                            key={i}
+                            className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-adminDanger/10 border border-adminDanger/25"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-adminDanger truncate">{ev.action}</p>
+                              <p className="text-[10px] text-adminMuted">{new Date(ev.timestamp).toLocaleString()}</p>
                             </div>
-                            <span className="text-[10px] font-mono text-slate-400">{ev.ip_address}</span>
+                            <span className="text-[10px] font-mono text-adminMuted shrink-0">{ev.ip_address}</span>
                           </div>
                         ))}
                       </div>
                     ) : (
-                      <div className="text-center py-4 text-sm text-emerald-500 flex flex-col items-center">
-                        <Shield size={24} className="mb-2 opacity-50" />
-                        No security flags detected
+                      <div className="text-center py-4 text-xs text-adminSuccess flex flex-col items-center gap-1.5">
+                        <Shield size={20} className="opacity-70" />
+                        <span>No security flags detected</span>
                       </div>
                     )}
                   </div>
@@ -197,7 +202,7 @@ export default function TenantIntelligenceDrawer({ tenantId, onClose }) {
 
             {/* Footer Actions */}
             {data && (
-              <div className="p-6 border-t border-white/10 bg-[#161616] grid grid-cols-2 gap-3">
+              <div className="p-4 sm:p-5 border-t border-adminBorder bg-adminElevated grid grid-cols-1 sm:grid-cols-2 gap-3 shrink-0">
                 <ImpersonateBtn tenantId={tenantId} />
                 <SuspendBtn tenantId={tenantId} onClose={onClose} />
               </div>

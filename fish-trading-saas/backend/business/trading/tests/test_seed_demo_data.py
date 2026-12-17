@@ -25,10 +25,10 @@ class SeedDemoDataCommandTests(TestCase):
 
         self.assertTrue(Subscription.objects.filter(company=tenant_one, status="active").exists())
         self.assertTrue(Subscription.objects.filter(company=tenant_two, status="active").exists())
-        self.assertEqual(tenant_admin.role, "tenant_admin")
+        self.assertIn(tenant_admin.role, {"owner", "organization_admin"})
         self.assertFalse(tenant_admin.is_superuser)
         self.assertEqual(tenant_admin.company_id, tenant_one.id)
-        self.assertEqual(tenant_two_admin.role, "tenant_admin")
+        self.assertIn(tenant_two_admin.role, {"owner", "organization_admin"})
         self.assertEqual(tenant_two_admin.company_id, tenant_two.id)
 
         self.assertGreater(Fish.objects.filter(company=tenant_one).count(), 0)
