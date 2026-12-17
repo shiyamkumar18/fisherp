@@ -1,11 +1,7 @@
 import { useState } from "react";
+import { formatINR as baseFormatINR } from "@/utils/currency";
 
-export const formatINR = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0);
+export const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 // Line Chart Component
 export function SalesTrendChart({ data = [] }) {

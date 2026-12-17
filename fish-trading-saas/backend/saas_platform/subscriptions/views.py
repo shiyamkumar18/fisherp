@@ -520,10 +520,7 @@ class MyEntitlementsView(APIView):
     
     def get(self, request):
         company = getattr(request.user, 'company', None)
-        entitlements = SubscriptionService.get_entitlements(company)
-        
-        subscription = SubscriptionService.get_active_subscription(company)
-        status_value = subscription.status if subscription else 'inactive'
+        entitlements, status_value = SubscriptionService.get_entitlements_summary(company)
         
         return Response({
             'entitlements': entitlements,
@@ -575,15 +572,24 @@ class StripeWebhookView(APIView):
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 from rest_framework.decorators import action
-from saas_platform.accounts.permissions import IsPlatformOperator
+from saas_platform.accounts.permissions import (
+    CanReadOrManageBilling,
+    CanViewBillingOrFinance,
+)
+from saas_platform.accounts.models_audit import AuditLog, get_client_ip
 
 class PlatformSubscriptionViewSet(viewsets.ModelViewSet):
     """
-    Advanced subscription management for Platform Operators.
+    Advanced subscription management for Billing & Platform Operators.
     """
     serializer_class = PlatformSubscriptionSerializer
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperator]
+    permission_classes = [permissions.IsAuthenticated, CanViewBillingOrFinance]
     queryset = Subscription.objects.all().select_related('company', 'tier').order_by('-created_at')
+
+    def get_permissions(self):
+        if self.action in ['override', 'suspend', 'reactivate', 'create', 'update', 'partial_update', 'destroy']:
+            return [permissions.IsAuthenticated(), CanReadOrManageBilling()]
+        return [permissions.IsAuthenticated(), CanViewBillingOrFinance()]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -610,6 +616,15 @@ class PlatformSubscriptionViewSet(viewsets.ModelViewSet):
         if 'trial_end' in data:
             sub.trial_end = data['trial_end']
         sub.save()
+        AuditLog.log_update(
+            user=request.user,
+            model_name='Subscription',
+            object_id=sub.id,
+            object_repr=f"Override limits on {sub.company.name if sub.company else sub.id}",
+            changes=dict(data),
+            tenant=sub.company,
+            ip_address=get_client_ip(request),
+        )
         return Response(self.get_serializer(sub).data)
 
     @action(detail=True, methods=['post'])
@@ -617,6 +632,15 @@ class PlatformSubscriptionViewSet(viewsets.ModelViewSet):
         sub = self.get_object()
         sub.status = 'suspended'
         sub.save()
+        AuditLog.log_update(
+            user=request.user,
+            model_name='Subscription',
+            object_id=sub.id,
+            object_repr=f"Suspended {sub.company.name if sub.company else sub.id}",
+            changes={'status': 'suspended'},
+            tenant=sub.company,
+            ip_address=get_client_ip(request),
+        )
         return Response(self.get_serializer(sub).data)
 
     @action(detail=True, methods=['post'])
@@ -624,6 +648,15 @@ class PlatformSubscriptionViewSet(viewsets.ModelViewSet):
         sub = self.get_object()
         sub.status = 'active'
         sub.save()
+        AuditLog.log_update(
+            user=request.user,
+            model_name='Subscription',
+            object_id=sub.id,
+            object_repr=f"Reactivated {sub.company.name if sub.company else sub.id}",
+            changes={'status': 'active'},
+            tenant=sub.company,
+            ip_address=get_client_ip(request),
+        )
         return Response(self.get_serializer(sub).data)
 
     @action(detail=True, methods=['get'])

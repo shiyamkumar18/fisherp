@@ -9,41 +9,60 @@ export const STATUS_CLS = {
   spoilage_risk:      "bg-danger/20 text-danger border-danger/40",
 };
 
+export const parseTemperature = (temp) => {
+  if (temp === null || temp === undefined || temp === "") return null;
+  const num = Number(temp);
+  return Number.isFinite(num) ? num : null;
+};
+
+export const formatTemperature = (temp) => {
+  const num = parseTemperature(temp);
+  return num === null ? "—" : `${num.toFixed(1)}°C`;
+};
+
 export const TEMP_LOGIC = {
   getTempState: (temp) => {
-    if (temp <= 2 && temp >= -2) return "optimal";
-    if (temp >= 3 && temp <= 6)  return "warning";
+    const num = parseTemperature(temp);
+    if (num === null) return "unknown";
+    if (num <= 2 && num >= -2) return "optimal";
+    if (num > 2 && num <= 6)  return "warning";
     return "critical";
   },
   getColor: (state) => {
     if (state === "optimal") return "text-success";
-    if (state === "warning")  return "text-warning";
+    if (state === "warning") return "text-warning";
+    if (state === "unknown") return "text-textSecondary";
     return "text-danger";
   },
   getBorderColor: (state) => {
     if (state === "optimal") return "border-success/30";
-    if (state === "warning")  return "border-warning/30";
+    if (state === "warning") return "border-warning/30";
+    if (state === "unknown") return "border-border";
     return "border-danger/30";
   },
   getGlowClass: (state) => {
     if (state === "optimal") return "bg-success";
-    if (state === "warning")  return "bg-warning";
+    if (state === "warning") return "bg-warning";
+    if (state === "unknown") return "bg-border";
     return "bg-danger";
   },
   getBg: (state) => {
     if (state === "optimal") return "bg-success/10";
-    if (state === "warning")  return "bg-warning/10";
+    if (state === "warning") return "bg-warning/10";
+    if (state === "unknown") return "bg-surface";
     return "bg-danger/10";
   },
   getLabel: (state) => {
     if (state === "optimal") return "Optimal Cooling";
-    if (state === "warning")  return "Warm Risk";
+    if (state === "warning") return "Warm Risk";
+    if (state === "unknown") return "Not Monitored";
     return "Critical Risk";
   },
   getStatusBadge: (temp) => {
     const state = TEMP_LOGIC.getTempState(temp);
     if (state === "optimal") return { icon: "🟢", label: "Optimal" };
-    if (state === "warning")  return { icon: "🟡", label: "Warning" };
+    if (state === "warning") return { icon: "🟡", label: "Warning" };
+    if (state === "unknown") return { icon: "⚪", label: "Not Monitored" };
     return { icon: "🔴", label: "Critical" };
   }
 };

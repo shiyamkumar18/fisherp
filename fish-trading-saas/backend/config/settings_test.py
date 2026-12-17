@@ -41,8 +41,14 @@ if not TEST_DB_NAME or TEST_DB_NAME == os.getenv("DB_NAME"):
         "TEST_DB_NAME must identify a database separate from DB_NAME."
     )
 
-# Allow Django's test client host.
+# Allow Django's test client host & isolate OAuth test origins from host .env vars.
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
+GOOGLE_OAUTH_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
+]
 
 # Use PostgreSQL for tests to match production database behavior.
 DATABASES = {

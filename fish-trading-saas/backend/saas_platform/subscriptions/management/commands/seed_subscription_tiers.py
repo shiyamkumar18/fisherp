@@ -342,7 +342,7 @@ class Command(BaseCommand):
         
         for tier in tiers:
             self.stdout.write(f'\n{tier.get_tier_level().upper()} - {tier.name}')
-            self.stdout.write(f'  Price: ${tier.price_monthly}/month or ${tier.price_yearly}/year')
+            self.stdout.write(f'  Price: ₹{tier.price_monthly}/month or ₹{tier.price_yearly}/year')
             self.stdout.write(f'  Max Users: {tier.max_users}')
             self.stdout.write(f'  Features: {len(tier.get_features_list())} enabled')
         

@@ -48,6 +48,7 @@ def verify_two_factor_challenge(challenge_token, code):
     user = User.objects.filter(
         pk=user_id,
         is_active=True,
+        is_suspended=False,
         two_factor_enabled=True,
     ).first()
     if user is None or not user.two_factor_secret:
@@ -110,11 +111,15 @@ class MfaAwareTokenRefreshSerializer(TokenRefreshSerializer):
             raise InvalidToken("Token is invalid or expired.") from exc
 
         user_id = refresh.get(api_settings.USER_ID_CLAIM)
-        user = User.objects.filter(pk=user_id, is_active=True).first()
+        user = User.objects.filter(pk=user_id, is_active=True, is_suspended=False).first()
         if user is None:
             raise InvalidToken("Token is invalid or expired.")
 
         if user.two_factor_enabled and refresh.get("mfa_verified") is not True:
             raise InvalidToken("Second-factor verification is required.")
+
+        token_version = refresh.get("tv")
+        if token_version is not None and int(token_version) != int(getattr(user, "token_version", 1) or 1):
+            raise InvalidToken("Session revoked due to security or role update.")
 
         return super().validate(attrs)

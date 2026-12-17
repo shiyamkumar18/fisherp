@@ -81,6 +81,9 @@ class Sale(models.Model):
     company = models.ForeignKey('companies.Company', on_delete=models.CASCADE,
                                 related_name='sale_records', db_index=True,
                                 help_text="Company this sale belongs to")
+    branch = models.ForeignKey('organization.Branch', on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='sales', db_index=True,
+                               help_text="Branch where this sale occurred")
     created_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='created_sales', help_text="User who created this record")
     updated_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
@@ -95,6 +98,16 @@ class Sale(models.Model):
             models.Index(fields=['company', 'date']),
             models.Index(fields=['company', 'payment_status']),
             models.Index(fields=['company', 'buyer']),
+            models.Index(
+                fields=['company', '-date'],
+                name='sale_comp_date_active_idx',
+                condition=models.Q(is_deleted=False),
+            ),
+            models.Index(
+                fields=['company', 'buyer', 'date'],
+                name='sale_comp_pending_idx',
+                condition=models.Q(is_deleted=False, pending_amount__gt=0),
+            ),
         ]
 
     def clean(self):
@@ -128,12 +141,13 @@ class Sale(models.Model):
             raise ValidationError({'amount_received': 'Amount received cannot exceed the final invoice amount.'})
         
         batch_id = getattr(self, 'batch_id', None)
-        if batch_id:
+        if batch_id and not self.is_returned and self.status != 'cancelled' and not self.is_deleted:
             try:
                 remaining = self.batch.get_remaining_packages()
                 if self.pk:
                     old_sale = Sale.objects.get(pk=self.pk)
-                    remaining += (old_sale.number_of_packages_sold or 0)
+                    if not old_sale.is_deleted and not old_sale.is_returned and old_sale.status != 'cancelled':
+                        remaining += (old_sale.number_of_packages_sold or 0)
                 
                 num_sold = self.number_of_packages_sold or 0
                 if num_sold > remaining:
@@ -145,7 +159,12 @@ class Sale(models.Model):
 
     def calculate_fields(self):
         from services.trading.calculation_service import CalculationService
-        batch_buy_price = self.batch.price_per_kg if self.batch and self.batch.price_per_kg is not None else Decimal("0.00")
+        batch_buy_price = Decimal("0.00")
+        if self.batch:
+            if self.batch.actual_cost_per_kg is not None and self.batch.actual_cost_per_kg > 0:
+                batch_buy_price = self.batch.actual_cost_per_kg
+            elif self.batch.price_per_kg is not None:
+                batch_buy_price = self.batch.price_per_kg
 
         metrics = CalculationService.calculate_sale_metrics(
             packages_sold=self.number_of_packages_sold,

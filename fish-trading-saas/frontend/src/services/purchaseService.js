@@ -90,9 +90,9 @@ const parseBatch = (b) => {
   return out;
 };
 
-export const fetchPurchaseBatches = async () => {
+export const fetchPurchaseBatches = async ({ signal } = {}) => {
   if (config.useMocks) return purchaseMockData;
-  const response = await apiClient.get("/purchase-batches/");
+  const response = await apiClient.get("/purchase-batches/", { signal });
   const raw = response.data?.results || response.data || [];
   return raw.map(parseBatch);
 };

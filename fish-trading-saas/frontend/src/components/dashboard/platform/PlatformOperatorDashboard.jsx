@@ -13,13 +13,9 @@ import { useToast } from "@/components/shared/toast-provider";
 import { platformService } from "@/services/platformService";
 import { PlatformKpiCard } from "../kpi/PlatformKpiCard";
 import { PlatformMixChart } from "../charts/PlatformMixChart";
+import { formatINR as baseFormatINR } from "@/utils/currency";
 
-const formatINR = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0);
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 export function PlatformOperatorDashboard() {
   const { push } = useToast();

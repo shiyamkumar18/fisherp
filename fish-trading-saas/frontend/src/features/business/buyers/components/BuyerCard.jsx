@@ -1,4 +1,5 @@
 import React from "react";
+import { formatINR } from "@/utils/currency";
 
 export default function BuyerCard({ buyer }) {
   return (
@@ -6,7 +7,7 @@ export default function BuyerCard({ buyer }) {
       <h3 className="font-semibold text-lg">{buyer.name}</h3>
       <div className="text-gray-700">{buyer.phone}</div>
       <div className="text-red-500 font-semibold">
-        Due: ₹{buyer.outstanding_amount ?? buyer.credit ?? 0}
+        Due: {formatINR(buyer.outstanding_amount ?? buyer.credit ?? 0)}
       </div>
     </div>
   );

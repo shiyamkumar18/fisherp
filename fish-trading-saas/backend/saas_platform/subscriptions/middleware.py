@@ -39,6 +39,26 @@ class SubscriptionEnforcementMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
     
+    def _resolve_user(self, request):
+        """Return session-authenticated user or authenticate JWT Bearer header when present."""
+        user = getattr(request, 'user', None)
+        if user and user.is_authenticated:
+            return user
+
+        auth_header = request.META.get('HTTP_AUTHORIZATION', '')
+        if not auth_header.startswith('Bearer '):
+            return None
+
+        try:
+            from saas_platform.accounts.custom_jwt import CustomJWTAuthentication
+            result = CustomJWTAuthentication().authenticate(request)
+            if result is not None:
+                return result[0]
+        except Exception:
+            # Let DRF handle invalid/expired/unverified tokens with its standard 401/403 response.
+            return None
+        return None
+
     def __call__(self, request):
         # Only gate API requests
         if not request.path.startswith('/api/'):
@@ -47,25 +67,25 @@ class SubscriptionEnforcementMiddleware:
         # Skip for exempt paths
         if self._is_exempt(request.path):
             return self.get_response(request)
-        
-        # Skip for unauthenticated users
-        if not request.user or not request.user.is_authenticated:
+
+        user = self._resolve_user(request)
+        if not user or not user.is_authenticated:
             return self.get_response(request)
-        
+
         # Skip for superusers and platform operators
-        if request.user.is_superuser:
+        if user.is_superuser:
             return self.get_response(request)
-        if getattr(request.user, 'is_platform_user', False):
+        if getattr(user, 'is_platform_user', False) and not getattr(user, '_impersonating', False):
             return self.get_response(request)
 
         if request.method in {'GET', 'HEAD', 'OPTIONS'}:
             return self.get_response(request)
-        
+
         # Check subscription status
-        subscription_error = self._check_subscription(request)
+        subscription_error = self._check_subscription(request, user=user)
         if subscription_error:
             return subscription_error
-        
+
         return self.get_response(request)
     
     def _is_exempt(self, path):
@@ -75,11 +95,11 @@ class SubscriptionEnforcementMiddleware:
                 return True
         return False
     
-    def _check_subscription(self, request):
+    def _check_subscription(self, request, user=None):
         """
         Check if the tenant has an active subscription.
         """
-        user = request.user
+        user = user or request.user
         
         try:
             subscription = _subscription_qs_for_user(user).first()

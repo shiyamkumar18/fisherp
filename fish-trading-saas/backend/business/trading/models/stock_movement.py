@@ -25,6 +25,9 @@ class StockMovement(models.Model):
     notes = models.TextField(blank=True, null=True)
     timestamp = models.DateTimeField(default=timezone.now)
     company = models.ForeignKey('companies.Company', on_delete=models.CASCADE, related_name='stock_movements')
+    branch = models.ForeignKey('organization.Branch', on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='stock_movements', db_index=True,
+                               help_text="Branch where stock movement occurred")
     tenant = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='stock_movements', null=True, blank=True, help_text="DEPRECATED: Tenant/Owner of this record")
     created_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='created_stock_movements', help_text="User who created this record")

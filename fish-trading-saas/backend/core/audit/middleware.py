@@ -14,17 +14,26 @@ class AuditContextMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        user = getattr(request, 'user', None)
+        is_authenticated = bool(user and user.is_authenticated)
+        session = getattr(request, 'session', None)
+        has_session_cookie = bool(getattr(request, 'COOKIES', None) and 'sessionid' in request.COOKIES)
+        session_key = getattr(session, 'session_key', '') or '' if (session is not None and has_session_cookie) else ''
+        impersonation_log_id = (
+            session.get('impersonation_log_id')
+            if (session is not None and has_session_cookie)
+            else None
+        )
+
         # Build context
         context = {
             'request_id': str(uuid.uuid4()),
-            'user': request.user if hasattr(request, 'user') and request.user.is_authenticated else None,
-            'company': request.user.company if hasattr(request, 'user') and hasattr(request.user, 'company') else None,
+            'user': user if is_authenticated else None,
+            'company': getattr(user, 'company', None) if is_authenticated else None,
             'ip_address': self._get_client_ip(request),
             'user_agent': request.META.get('HTTP_USER_AGENT', ''),
-            'session_id': request.session.session_key if hasattr(request, 'session') else '',
-            # Impersonation log is set in Impersonation middleware, so we might need to grab it 
-            # if it's already set on the request.
-            'impersonation_log_id': request.session.get('impersonation_log_id') if hasattr(request, 'session') else None,
+            'session_id': session_key,
+            'impersonation_log_id': impersonation_log_id,
         }
 
         # Try to parse basic device info from User-Agent

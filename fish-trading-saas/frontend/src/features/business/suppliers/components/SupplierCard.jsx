@@ -1,4 +1,5 @@
 import React from "react";
+import { formatINR } from "@/utils/currency";
 
 export default function SupplierCard({ supplier }) {
   return (
@@ -11,7 +12,7 @@ export default function SupplierCard({ supplier }) {
       </div>
       <div className="text-gray-700">{supplier.phone}</div>
       {supplier.credit !== undefined && (
-        <div className="text-sm text-gray-500">Credit: ₹{supplier.credit}</div>
+        <div className="text-sm text-gray-500">Credit: {formatINR(supplier.credit)}</div>
       )}
     </div>
   );

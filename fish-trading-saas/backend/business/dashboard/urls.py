@@ -41,6 +41,8 @@ from .views import (
     TenantAdminDashboardView,
     BatchSpecificDashboardView,
     FilterOptionsView,
+    DashboardWorkspaceBundleView,
+    DashboardChartsBundleView,
 )
 
 from .views import DashboardView
@@ -50,8 +52,10 @@ urlpatterns = [
     # NEW DASHBOARD APIs - PHASE 1 (MVP)
     # ============================================================
     
-    # Financial Overview (KPI Cards)
+    # Financial Overview (KPI Cards) & Workspace Bundles
     path("dashboard/financial-overview/", FinancialOverviewView.as_view(), name="dashboard-financial-overview"),
+    path("dashboard/workspace-bundle/", DashboardWorkspaceBundleView.as_view(), name="dashboard-workspace-bundle"),
+    path("dashboard/charts-bundle/", DashboardChartsBundleView.as_view(), name="dashboard-charts-bundle"),
     
     # Sales Analytics
     path("dashboard/sales-trend/", SalesTrendView.as_view(), name="dashboard-sales-trend"),

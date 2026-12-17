@@ -28,9 +28,9 @@ import secrets
 import string
 
 from saas_platform.accounts.permissions import (
-    IsPlatformOperator,
     CanUseImpersonation,
-    IsPlatformOperatorOrReadOnlySupport,
+    CanViewAuditLogs,
+    IsActivePlatformStaff,
     start_impersonation,
     get_active_impersonation,
     end_impersonation,
@@ -147,7 +147,7 @@ class ImpersonationStatusView(APIView):
     """
     Check current impersonation status.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, IsActivePlatformStaff]
     
     def get(self, request):
         impersonation = get_active_impersonation(request, user=request.user)
@@ -176,7 +176,7 @@ class ActiveImpersonationsView(APIView):
     """
     List all active impersonations (for super admin).
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanViewAuditLogs]
     
     def get(self, request):
         impersonations = ImpersonationLog.objects.filter(

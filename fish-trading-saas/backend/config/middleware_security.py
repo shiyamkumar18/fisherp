@@ -24,13 +24,23 @@ class SecurityHeadersMiddleware:
 
     def __call__(self, request):
         response = self.get_response(request)
-        self._add_security_headers(response)
+        self._add_security_headers(request, response)
         return response
 
-    def _add_security_headers(self, response):
+    def _add_security_headers(self, request, response):
         # Content-Security-Policy: restrict sources to self by default.
         # Relaxed slightly in DEBUG mode to allow DRF browsable API and admin.
-        if settings.DEBUG:
+        if request.path.startswith(("/api/docs", "/api/redoc")):
+            csp = (
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+                "img-src 'self' data: https://cdn.jsdelivr.net; "
+                "font-src 'self' data: https://fonts.gstatic.com; "
+                "worker-src 'self' blob:; "
+                "connect-src 'self';"
+            )
+        elif settings.DEBUG:
             csp = (
                 "default-src 'self'; "
                 "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "

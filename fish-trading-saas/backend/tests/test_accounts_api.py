@@ -88,6 +88,41 @@ class TestProfileEndpoint:
         response_str = str(resp.data)
         assert "topsecret" not in response_str
         assert "password" not in resp.data or resp.data.get("password") is None
+        assert resp.data.get("has_usable_password") is True
+        assert "last_login" in resp.data
+
+    def test_profile_patch_updates_and_returns_full_payload(self):
+        company = CompanyFactory(name="BlueHarbor Co")
+        user = UserFactory(role="trader", company=company, first_name="Old", staff_id="EMP-42")
+        client = APIClient()
+        client.force_authenticate(user=user)
+        resp = client.patch(
+            "/api/auth/profile/",
+            {
+                "first_name": "Updated",
+                "phone": "9876543210",
+                "language": "ta",
+                "work_preferences": {"start_page": "/dashboard/sales", "rows_per_page": 50},
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        user.refresh_from_db()
+        assert user.first_name == "Updated"
+        assert user.phone == "9876543210"
+        assert user.language == "ta"
+        assert resp.data["user"]["company_name"] == "BlueHarbor Co"
+        assert resp.data["user"]["role"] == "staff"
+        assert "trading_and_sales" in (resp.data["user"].get("permission_groups") or [])
+        assert resp.data["user"]["staff_id"] == "EMP-42"
+        assert resp.data["user"]["work_preferences"]["start_page"] == "/dashboard/sales"
+
+    def test_profile_patch_rejects_invalid_phone(self):
+        user = UserFactory(role="trader")
+        client = APIClient()
+        client.force_authenticate(user=user)
+        resp = client.patch("/api/auth/profile/", {"phone": "12345"}, format="json")
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
 
 
 class TestUserListEndpoint:
@@ -107,7 +142,7 @@ class TestUserListEndpoint:
         client = APIClient()
         client.force_authenticate(user=acc)
         resp = client.get("/api/auth/users/")
-        assert resp.status_code in (status.HTTP_403_FORBIDDEN, status.HTTP_200_OK)
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
 
     def test_unauthenticated_user_cannot_list_users(self):
         client = APIClient()

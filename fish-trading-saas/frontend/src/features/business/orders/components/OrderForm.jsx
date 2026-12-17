@@ -1,6 +1,7 @@
 import { useState } from "react";
 import OrderItems from "./OrderItems";
 import { useCreateOrder } from "../hooks/useCreateOrder";
+import { formatINR } from "@/utils/currency";
 
 export default function OrderForm({ onSuccess }) {
   const [buyer, setBuyer] = useState("");
@@ -62,7 +63,7 @@ export default function OrderForm({ onSuccess }) {
       </div>
       <OrderItems items={items} onChange={handleItemChange} onAdd={handleAddRow} onRemove={handleRemoveRow} />
       <div className="flex justify-between items-center border-t pt-4">
-        <div className="font-bold text-lg">Grand Total: ₹{grandTotal}</div>
+        <div className="font-bold text-lg">Grand Total: {formatINR(grandTotal)}</div>
         <button
           type="submit"
           className="btn btn-primary px-6 py-2 rounded"

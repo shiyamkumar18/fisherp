@@ -12,13 +12,9 @@ import { fetchSuppliers } from "@/services/supplierService";
 import { fetchFishTypes } from "@/services/productService";
 import { useToast } from "@/components/shared/toast-provider";
 import { usePermission } from "@/hooks/usePermission";
+import { formatINR as baseFormatINR } from "@/utils/currency";
 
-const formatINR = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0);
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 export default function PurchasesPage() {
   const location = useLocation();
@@ -31,20 +27,25 @@ export default function PurchasesPage() {
   const { canEditForm, canDelete, canViewFinancial } = usePermission();
   const isEditable = canEditForm('purchases');
 
-  const loadData = async () => {
+  const loadData = async (signal) => {
     setLoading(true);
     try {
-      const bData = await fetchPurchaseBatches();
-      setBatches(bData);
+      const bData = await fetchPurchaseBatches({ signal });
+      if (!signal?.aborted) setBatches(bData);
     } catch (e) {
-      toast({ message: e?.message || "Failed to load purchases.", variant: "error" });
+      if (!signal?.aborted && !e?.isCanceled && e?.code !== "ERR_CANCELED" && e?.name !== "CanceledError") {
+        toast({ message: e?.message || "Failed to load purchases.", variant: "error" });
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    const controller = new AbortController();
+    loadData(controller.signal);
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Handle voice pre-fill
@@ -108,7 +109,7 @@ export default function PurchasesPage() {
           <p className="text-xs font-bold uppercase tracking-wider text-textSecondary mb-1">In Stock (Packages)</p>
           <div className="flex items-center justify-between">
             <span className="text-2xl font-extrabold text-textPrimary">
-              {batches.reduce((sum, b) => sum + (b.remaining_packages || 0), 0)}
+              {batches.reduce((sum, b) => sum + (Number(b.remaining_packages) || 0), 0)}
             </span>
             <Package className="h-5 w-5 text-cyan-500 opacity-65" />
           </div>
@@ -125,7 +126,7 @@ export default function PurchasesPage() {
         <Card>
           <p className="text-xs font-bold uppercase tracking-wider text-textSecondary mb-1">Pending Payouts</p>
           <div className="flex items-center justify-between">
-            <span className="text-2xl font-extrabold text-textPrimary text-amber-500">
+            <span className="text-2xl font-extrabold text-amber-500">
               {formatINR(batches.reduce((sum, b) => sum + (Number(b.pending_amount) || 0), 0))}
             </span>
           </div>

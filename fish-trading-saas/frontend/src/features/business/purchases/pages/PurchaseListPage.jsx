@@ -1,4 +1,6 @@
 
+import { formatINR } from "@/utils/currency";
+
 export default function PurchaseListPage() {
   const { data, isLoading, isError, error } = usePurchases();
 
@@ -30,7 +32,7 @@ export default function PurchaseListPage() {
               <td>{p.supplier_name || p.supplier?.name || p.supplier || "-"}</td>
               <td>{p.fish_name || p.fish?.name || p.fish || "-"}</td>
               <td>{p.total_weight || p.weight || 0} kg</td>
-              <td>₹{p.total_expense || p.total || p.total_amount || 0}</td>
+              <td>{formatINR(p.total_expense || p.total || p.total_amount || 0)}</td>
             </tr>
           ))}
         </tbody>

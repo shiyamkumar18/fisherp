@@ -1,4 +1,5 @@
 import { useTopBuyers } from "../hooks/useAnalytics";
+import { formatINR } from "@/utils/currency";
 
 export default function TopBuyers() {
   const { data, isLoading, isError, error } = useTopBuyers();
@@ -15,7 +16,7 @@ export default function TopBuyers() {
           {buyers.map((row, i) => (
             <li key={row.id || row.name || i} className="flex justify-between py-1 border-b last:border-b-0">
               <span>{row.name}</span>
-              <span className="font-semibold">₹{row.total?.toLocaleString() ?? 0}</span>
+              <span className="font-semibold">{formatINR(row.total)}</span>
             </li>
           ))}
         </ul>

@@ -5,17 +5,12 @@ from .platform import is_impersonating
 
 
 class CanViewFinancials(permissions.BasePermission):
-    """
-    Permission to view financial data (profits, margins, analytics).
-    """
-    message = "Financial data access restricted to Tenant Admin and Accountant."
+    """Permission to view financial data (profits, margins, analytics)."""
+    message = "Financial data access restricted to authorized finance/admin roles."
 
     def has_permission(self, request, view):
-        if not request.user or not request.user.is_authenticated:
-            return False
-        if getattr(request.user, 'is_platform_user', False) and is_impersonating(request):
-            return True
-        return request.user.is_tenant_admin or request.user.is_accountant
+        from .base import check_module_permission
+        return check_module_permission(request.user, "finance", "view", request=request)
 
 
 class CanViewProfit(permissions.BasePermission):
@@ -23,31 +18,26 @@ class CanViewProfit(permissions.BasePermission):
     message = "Profit data access restricted."
 
     def has_permission(self, request, view):
-        return check_role_permission(request.user, 'can_view_profit')
+        from .base import check_module_permission
+        return check_module_permission(request.user, "finance", "view", request=request)
 
 
 class CanViewSupplierCost(permissions.BasePermission):
-    """
-    Permission to view supplier cost details.
-    """
+    """Permission to view supplier cost details."""
     message = "Supplier cost details are restricted."
 
     def has_permission(self, request, view):
-        if not request.user or not request.user.is_authenticated:
-            return False
-        return not request.user.is_sales_staff
+        from .base import check_module_permission
+        return check_module_permission(request.user, "purchases", "view", request=request)
 
 
 class CanViewPurchaseCost(permissions.BasePermission):
-    """
-    Permission to view purchase cost details.
-    """
+    """Permission to view purchase cost details."""
     message = "Purchase cost details are restricted."
 
     def has_permission(self, request, view):
-        if not request.user or not request.user.is_authenticated:
-            return False
-        return not request.user.is_sales_staff
+        from .base import check_module_permission
+        return check_module_permission(request.user, "purchases", "view", request=request)
 
 
 # =====================

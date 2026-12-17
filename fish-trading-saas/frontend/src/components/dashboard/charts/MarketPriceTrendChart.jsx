@@ -4,6 +4,9 @@ import Card from "@/components/ui/card";
 import Button from "@/components/ui/button";
 import Skeleton from "@/components/ui/skeleton";
 import { useResponsiveChartWidth } from "./useResponsiveChartWidth";
+import { formatINR as baseFormatINR } from "@/utils/currency";
+
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 export function MarketPriceTrendChart({ data = [] }) {
   const [hoveredPoint, setHoveredPoint] = useState(null);
@@ -21,9 +24,10 @@ export function MarketPriceTrendChart({ data = [] }) {
 
   const maxVal = Math.max(...data.map(d => d.avg_price)) * 1.1 || 100;
   const minVal = Math.min(...data.map(d => d.avg_price)) * 0.9;
+  const range = (maxVal - minVal) || 1;
 
   const getX = (idx) => paddingX + (idx / Math.max(1, data.length - 1)) * (width - paddingX * 2);
-  const getY = (val) => height - paddingY - ((val - minVal) / (maxVal - minVal)) * (height - paddingY * 2);
+  const getY = (val) => height - paddingY - ((val - minVal) / range) * (height - paddingY * 2);
 
   const points = data.map((d, i) => ({ x: getX(i), y: getY(d.avg_price), ...d, idx: i }));
   

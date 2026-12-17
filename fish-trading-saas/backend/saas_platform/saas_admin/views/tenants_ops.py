@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
 from datetime import timedelta
 
-from saas_platform.accounts.permissions import IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import CanReadOrManageTenants
 from saas_platform.accounts.models_audit import AuditLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription
@@ -25,7 +25,7 @@ class TenantDetailView(APIView):
     - Edit tenant settings
     - View subscription details
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanReadOrManageTenants]
     
     def get(self, request, tenant_id):
         try:
@@ -144,7 +144,7 @@ class TenantSuspendView(APIView):
     """
     Suspend or activate a tenant subscription.
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanReadOrManageTenants]
     
     def post(self, request, tenant_id):
         action = request.data.get('action')  # 'suspend' or 'activate'

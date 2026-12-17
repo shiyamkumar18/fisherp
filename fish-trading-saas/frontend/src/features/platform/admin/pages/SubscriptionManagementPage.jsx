@@ -1,125 +1,150 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Search, Filter, ShieldAlert, CreditCard, Activity, CheckCircle, XCircle } from 'lucide-react';
-import { getAdvancedSubscriptions } from '../service/subscriptionService';
+import React, { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { Search, Filter } from "lucide-react";
+import { getAdvancedSubscriptions } from "../service/subscriptionService";
 import { useToast } from "@/components/shared/toast-provider";
-import clsx from 'clsx';
+import { useDebounce } from "@/hooks/useDebounce";
+import { formatCurrency } from "@/utils/currency";
+import {
+  AdminButton,
+  AdminCard,
+  AdminInput,
+  AdminPageHeader,
+  AdminStatusPill,
+} from "../components/AdminUi";
 
 export default function SubscriptionManagementPage() {
   const [subscriptions, setSubscriptions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounce(search, 250);
+  const [statusFilter, setStatusFilter] = useState("");
   const { push: toast } = useToast();
   const navigate = useNavigate();
 
   useEffect(() => {
-    fetchSubscriptions();
-  }, [search]);
-
-  const fetchSubscriptions = () => {
+    const controller = new AbortController();
     setLoading(true);
-    getAdvancedSubscriptions({ search })
-      .then(res => {
-        setSubscriptions(res.data.results || res.data);
-      })
-      .catch(err => {
-        toast({ message: 'Failed to load subscriptions', variant: 'error' });
-      })
-      .finally(() => setLoading(false));
-  };
+    const params = {};
+    if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+    if (statusFilter) params.status = statusFilter;
 
-  const getStatusBadge = (status) => {
-    const statusConfig = {
-      active: { color: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20', icon: CheckCircle },
-      trial: { color: 'bg-blue-500/10 text-blue-400 border-blue-500/20', icon: Activity },
-      grace_period: { color: 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20', icon: ShieldAlert },
-      suspended: { color: 'bg-red-500/10 text-red-400 border-red-500/20', icon: XCircle },
-      payment_failed: { color: 'bg-orange-500/10 text-orange-400 border-orange-500/20', icon: CreditCard },
-      expired: { color: 'bg-gray-500/10 text-gray-400 border-gray-500/20', icon: XCircle },
-    };
-    const conf = statusConfig[status] || statusConfig.expired;
-    const Icon = conf.icon;
-    return (
-      <span className={clsx("px-2 py-1 rounded-full text-xs font-medium border flex items-center gap-1.5 w-fit", conf.color)}>
-        <Icon className="w-3 h-3" />
-        {status.toUpperCase().replace('_', ' ')}
-      </span>
-    );
-  };
+    getAdvancedSubscriptions(params)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setSubscriptions(res.data?.results || res.data || []);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted && err?.code !== "ERR_CANCELED") {
+          toast({ message: "Failed to load subscriptions", variant: "error" });
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [debouncedSearch, statusFilter, toast]);
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-2xl font-bold text-white">Subscription Management</h1>
-          <p className="text-slate-400 text-sm mt-1">Manage tenant lifecycles, billing health, and entitlements.</p>
-        </div>
-      </div>
+    <div className="max-w-[1600px] mx-auto space-y-6 pb-10">
+      <AdminPageHeader
+        title="Subscription Management"
+        badge="Billing Plans"
+        subtitle="Manage tenant lifecycles, billing status, seat limits, and plan entitlements."
+      />
 
-      <div className="flex gap-4">
+      <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input 
-            type="text" 
-            placeholder="Search by Tenant Name or SUB-FP-ID..." 
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-adminMuted pointer-events-none" />
+          <AdminInput
+            type="text"
+            placeholder="Search by Tenant Name or SUB-FP ID..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-10 pr-4 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+            className="pl-9"
           />
         </div>
-        <button className="px-4 py-2 bg-slate-900 border border-slate-800 rounded-lg text-sm font-medium text-slate-300 hover:text-white flex items-center gap-2">
-          <Filter className="w-4 h-4" /> Filters
-        </button>
+        <div className="flex items-center gap-2">
+          <Filter className="w-4 h-4 text-adminMuted hidden sm:block" />
+          <select
+            aria-label="Filter subscriptions by status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="h-9 rounded-lg border border-adminBorder bg-adminInput px-3 text-xs font-semibold text-adminText focus:outline-none focus:border-adminAccentStrong"
+          >
+            <option value="">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="trial">Trial</option>
+            <option value="grace_period">Grace Period</option>
+            <option value="payment_failed">Payment Failed</option>
+            <option value="suspended">Suspended</option>
+            <option value="expired">Expired</option>
+          </select>
+        </div>
       </div>
 
-      <div className="bg-[#0B0E14] border border-slate-800 rounded-xl overflow-hidden shadow-2xl shadow-black/50">
+      <AdminCard noPadding className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-800 bg-slate-900/50">
-                <th className="px-6 py-4 text-xs font-semibold text-slate-400 uppercase tracking-wider">Tenant</th>
-                <th className="px-6 py-4 text-xs font-semibold text-slate-400 uppercase tracking-wider">Sub ID</th>
-                <th className="px-6 py-4 text-xs font-semibold text-slate-400 uppercase tracking-wider">Plan</th>
-                <th className="px-6 py-4 text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
-                <th className="px-6 py-4 text-xs font-semibold text-slate-400 uppercase tracking-wider">MRR</th>
-                <th className="px-6 py-4 text-xs font-semibold text-slate-400 uppercase tracking-wider">Renewal</th>
-                <th className="px-6 py-4 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>
+              <tr className="border-b border-adminBorder bg-adminElevated text-[11px] font-bold text-adminMuted uppercase tracking-wider">
+                <th className="px-5 py-3.5">Tenant</th>
+                <th className="px-5 py-3.5">Sub ID</th>
+                <th className="px-5 py-3.5">Plan</th>
+                <th className="px-5 py-3.5">Status</th>
+                <th className="px-5 py-3.5">Price</th>
+                <th className="px-5 py-3.5">Renewal</th>
+                <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800">
+            <tbody className="divide-y divide-adminBorder text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan="7" className="px-6 py-12 text-center text-slate-500">Loading subscriptions...</td>
+                  <td colSpan="7" className="px-5 py-10 text-center text-adminMuted">
+                    Loading subscriptions...
+                  </td>
                 </tr>
               ) : subscriptions.length === 0 ? (
                 <tr>
-                  <td colSpan="7" className="px-6 py-12 text-center text-slate-500">No subscriptions found</td>
+                  <td colSpan="7" className="px-5 py-10 text-center text-adminMuted">
+                    No subscriptions matched your filters.
+                  </td>
                 </tr>
               ) : (
-                subscriptions.map(sub => (
-                  <tr key={sub.id} className="hover:bg-slate-800/30 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="font-medium text-slate-200">{sub.tenant_name}</div>
-                      <div className="text-xs text-slate-500">{sub.tenant_slug}</div>
+                subscriptions.map((sub) => (
+                  <tr key={sub.id} className="hover:bg-adminElevated/50 transition-colors">
+                    <td className="px-5 py-3.5">
+                      <div className="font-semibold text-adminText">{sub.tenant_name}</div>
+                      <div className="text-[11px] text-adminMuted font-mono">{sub.tenant_slug}</div>
                     </td>
-                    <td className="px-6 py-4 font-mono text-sm text-indigo-400">{sub.subscription_id}</td>
-                    <td className="px-6 py-4 text-sm font-medium text-slate-300 capitalize">{sub.tier_name}</td>
-                    <td className="px-6 py-4">
-                      {getStatusBadge(sub.status)}
+                    <td className="px-5 py-3.5 font-mono text-adminAccentStrong whitespace-nowrap">
+                      {sub.subscription_id || `SUB-${sub.id}`}
                     </td>
-                    <td className="px-6 py-4 text-sm font-medium text-slate-300">
-                      ${parseFloat(sub.price).toFixed(2)}
+                    <td className="px-5 py-3.5 font-semibold text-adminText capitalize">
+                      {sub.tier_name}
                     </td>
-                    <td className="px-6 py-4 text-sm text-slate-400">
-                      {sub.next_invoice_date ? new Date(sub.next_invoice_date).toLocaleDateString() : 'N/A'}
+                    <td className="px-5 py-3.5">
+                      <AdminStatusPill status={sub.status} />
                     </td>
-                    <td className="px-6 py-4">
-                      <button 
+                    <td className="px-5 py-3.5 font-mono font-semibold text-adminText whitespace-nowrap">
+                      {formatCurrency(sub.price || 0, {
+                        currency: sub.currency || "INR",
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </td>
+                    <td className="px-5 py-3.5 text-adminMuted whitespace-nowrap">
+                      {sub.next_invoice_date ? new Date(sub.next_invoice_date).toLocaleDateString() : "N/A"}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <AdminButton
+                        variant="secondary"
+                        size="sm"
                         onClick={() => navigate(`/admin/subscriptions/${sub.id}`)}
-                        className="text-indigo-400 hover:text-indigo-300 text-sm font-medium"
                       >
                         Manage
-                      </button>
+                      </AdminButton>
                     </td>
                   </tr>
                 ))
@@ -127,7 +152,7 @@ export default function SubscriptionManagementPage() {
             </tbody>
           </table>
         </div>
-      </div>
+      </AdminCard>
     </div>
   );
 }

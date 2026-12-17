@@ -101,11 +101,21 @@ INSTALLED_APPS = SHARED_APPS + TENANT_APPS + [
 
 SITE_ID = 1
 
+GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+GOOGLE_OAUTH_CALLBACK_URL = os.getenv("GOOGLE_CALLBACK_URL", "").strip()
+FRONTEND_URL = os.getenv("FRONTEND_URL", "").strip()
+GOOGLE_OAUTH_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("GOOGLE_ALLOWED_REDIRECT_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 SOCIALACCOUNT_PROVIDERS = {
     "google": {
         "APP": {
-            "client_id": os.getenv("GOOGLE_CLIENT_ID", "YOUR_GOOGLE_CLIENT_ID"),
-            "secret": os.getenv("GOOGLE_CLIENT_SECRET", "YOUR_GOOGLE_SECRET"),
+            "client_id": GOOGLE_OAUTH_CLIENT_ID,
+            "secret": GOOGLE_OAUTH_CLIENT_SECRET,
         }
     }
 }
@@ -209,6 +219,13 @@ DATABASES = {
 
 AUTH_USER_MODEL = "accounts.User"
 
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+    "django.contrib.auth.hashers.ScryptPasswordHasher",
+]
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {
@@ -302,14 +319,16 @@ MEDIA_ROOT = BASE_DIR / "media"
 # =========================
 
 CORS_ALLOW_ALL_ORIGINS = False
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
-]
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
+] if DEBUG else list(filter(None, [
+    origin.strip()
+    for origin in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
+]))
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -364,7 +383,11 @@ TWO_FACTOR_TOKEN_LIFETIME_MINUTES = 5
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://localhost:8000",
+    "http://localhost:8001",
     "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
 ] if DEBUG else list(filter(None, [
     origin.strip()
     for origin in os.getenv("CORS_ALLOWED_ORIGINS", "https://app.fisherp.com,https://fisherp.com").split(",")

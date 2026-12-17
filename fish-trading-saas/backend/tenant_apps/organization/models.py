@@ -52,9 +52,19 @@ class OrganizationRole(TenantModel):
     """Custom Enterprise roles with specific granular module access."""
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True, null=True)
-    # E.g., 'sales_staff', 'accountant' to map back to basic RBAC if needed
+    # E.g., 'staff', 'accountant', 'operations_manager' to anchor base behavior
     base_role_mapping = models.CharField(max_length=100, blank=True, null=True)
-    
+    scope_type = models.CharField(
+        max_length=20,
+        choices=[('organization', 'Organization'), ('branch', 'Branch')],
+        default='organization',
+    )
+    assigned_branches = models.ManyToManyField(
+        Branch,
+        blank=True,
+        related_name='scoped_roles',
+    )
+
     # Store explicit permissions
     permissions = models.JSONField(default=dict, help_text="Structured permission definition")
     is_active = models.BooleanField(default=True)

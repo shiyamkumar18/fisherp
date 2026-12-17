@@ -1,27 +1,28 @@
 import React, { useState } from "react";
 import CompanyTable from "../components/CompanyTable";
 import TenantIntelligenceDrawer from "../components/TenantIntelligenceDrawer";
+import { AdminPageHeader, AdminCard } from "../components/AdminUi";
 
 export default function CompaniesPage() {
   const [selectedTenantId, setSelectedTenantId] = useState(null);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Tenant Intelligence</h1>
-          <p className="text-slate-400 text-sm mt-1">Live monitoring and diagnostic controls for all tenants.</p>
+    <div className="space-y-6 max-w-[1600px] mx-auto pb-10">
+      <AdminPageHeader
+        title="Tenant Intelligence"
+        badge="Directory"
+        subtitle="Live monitoring, subscription posture, and diagnostic controls for all tenant workspaces."
+      />
+
+      <AdminCard noPadding className="overflow-hidden">
+        <div className="overflow-x-auto">
+          <CompanyTable onSelectTenant={(id) => setSelectedTenantId(id)} />
         </div>
-      </div>
+      </AdminCard>
 
-      {/* Grid wrapper */}
-      <div className="bg-[#111] border border-white/10 rounded-xl overflow-hidden shadow-2xl">
-        <CompanyTable onSelectTenant={(id) => setSelectedTenantId(id)} />
-      </div>
-
-      <TenantIntelligenceDrawer 
-        tenantId={selectedTenantId} 
-        onClose={() => setSelectedTenantId(null)} 
+      <TenantIntelligenceDrawer
+        tenantId={selectedTenantId}
+        onClose={() => setSelectedTenantId(null)}
       />
     </div>
   );

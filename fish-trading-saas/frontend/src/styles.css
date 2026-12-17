@@ -1,22 +1,36 @@
 @import "tailwindcss";
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap');
 @source "../index.html";
 @source "../src";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Cormorant Garamond", Georgia, serif;
+
   --color-primary: var(--primary);
   --color-primaryHover: var(--primary-hover);
   --color-primary-hover: var(--primary-hover);
+  --color-ctaText: var(--cta-text);
+  --color-cta-text: var(--cta-text);
+  --color-gold: var(--gold);
+  --color-goldSoft: var(--gold-soft);
   --color-secondary: var(--secondary);
   --color-success: var(--success);
   --color-danger: var(--danger);
   --color-warning: var(--warning);
   --color-info: var(--info);
-  
+
   --color-bg: var(--bg);
   --color-surface: var(--surface);
+  --color-headerBg: var(--header-bg);
+  --color-heroBg: var(--hero-bg);
+  --color-bgSecondary: var(--bg-secondary);
+  --color-footerBg: var(--footer-bg);
+  --color-footerText: var(--footer-text);
+  --color-footerMuted: var(--footer-muted);
   --color-border: var(--border);
-  
+  --color-borderStrong: var(--border-strong);
+
   /* Layered Backgrounds */
   --color-sidebar: var(--bg-sidebar);
   --color-card: var(--bg-card);
@@ -30,76 +44,162 @@
   --color-text-primary: var(--text-primary);
   --color-textSecondary: var(--text-secondary);
   --color-text-secondary: var(--text-secondary);
+
+  /* Superadmin Design System Tokens */
+  --color-adminBg: var(--admin-bg);
+  --color-adminSidebar: var(--admin-sidebar);
+  --color-adminCard: var(--admin-card);
+  --color-adminElevated: var(--admin-elevated);
+  --color-adminHover: var(--admin-hover);
+  --color-adminInput: var(--admin-input);
+  --color-adminBorder: var(--admin-border);
+  --color-adminText: var(--admin-text);
+  --color-adminMuted: var(--admin-muted);
+  --color-adminAccent: var(--admin-accent);
+  --color-adminAccentStrong: var(--admin-accent-strong);
+  --color-adminAccentSoft: var(--admin-accent-soft);
+  --color-adminCtaText: var(--admin-cta-text);
+  --color-adminSuccess: var(--admin-success);
+  --color-adminWarning: var(--admin-warning);
+  --color-adminDanger: var(--admin-danger);
+  --color-adminInfo: var(--admin-info);
 }
 
-:root {
-  /* Light Mode - Base */
-  --bg: #f8fafc;
-  --surface: #ffffff;
-  --border: #e2e8f0;
-  
-  /* Light Mode - Layered Surfaces */
-  --bg-sidebar: #ffffff;
-  --bg-card: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-hover: #f1f5f9;
-  --bg-modal: #ffffff;
-  --bg-table-header: rgba(226, 232, 240, 0.5); /* border/50 equivalent */
-  --bg-input: #ffffff;
+:root:not(.dark) {
+  /* Light Theme — Warm Ivory & Deep Ocean Navy */
+  --bg: #FAF8F3;
+  --surface: #FFFFFF;
+  --header-bg: #FFFFFF;
+  --hero-bg: #F7F5F0;
+  --bg-secondary: #F0EDE5;
+  --footer-bg: #101E2E;
+  --footer-text: #FAF8F3;
+  --footer-muted: #B3BFCC;
 
-  /* Accents */
-  --primary: #0ea5e9;
-  --primary-hover: #0284c7;
-  --secondary: #0f172a;
-  --success: #10b981;
-  --danger: #ef4444;
-  --warning: #f59e0b;
-  --info: #06b6d4;
-  
-  /* Text */
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
+  --border: rgba(16, 36, 58, 0.12);
+  --border-strong: rgba(16, 36, 58, 0.24);
 
-  /* Glassmorphism primitives */
-  --glass-bg: rgba(255, 255, 255, 0.7);
-  --glass-border: rgba(226, 232, 240, 0.6);
-  --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.04);
-  --glass-blur: 12px;
-}
+  --bg-sidebar: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #FAF8F3;
+  --bg-hover: #F0EDE5;
+  --bg-modal: #FFFFFF;
+  --bg-table-header: #F7F5F0;
+  --bg-input: #FAF8F3;
 
-.dark {
-  /* Dark Mode - Base */
-  --bg: #030712;
-  --surface: #0b1727;
-  --border: rgba(255, 255, 255, 0.06);
+  --gold: #B8955A;
+  --gold-soft: rgba(184, 149, 90, 0.14);
+  --primary: #173F48;
+  --primary-hover: #102E35;
+  --cta-text: #FFFFFF;
+  --secondary: #10243A;
 
-  /* Dark Mode - Layered Surfaces (from specs) */
-  --bg-sidebar: #07111F;
-  --bg-card: #0B1727;
-  --bg-elevated: #111C2D;
-  --bg-hover: #162335;
-  --bg-modal: #101A2C;
-  --bg-table-header: #0D1828;
-  --bg-input: #111D2E;
+  --success: #15803D;
+  --danger: #DC2626;
+  --warning: #D97706;
+  --info: #173F48;
 
-  /* Dark Mode - Accents (Premium, not neon) */
-  --primary: #3b82f6;      /* Soft premium blue */
-  --primary-hover: #2563eb;
-  --secondary: #f8fafc;
-  --success: #10b981;      /* Muted green */
-  --danger: #ef4444;       /* Muted red */
-  --warning: #f59e0b;      /* Premium amber */
-  --info: #06b6d4;         /* Cyan accent */
+  --text-primary: #10243A;
+  --text-secondary: #64748B;
 
-  /* Text */
-  --text-primary: #f9fafb;
-  --text-secondary: #94a3b8;
-
-  /* Glassmorphism primitives dark mode */
-  --glass-bg: rgba(11, 23, 39, 0.7);
-  --glass-border: rgba(255, 255, 255, 0.06);
-  --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
+  --glass-bg: rgba(255, 255, 255, 0.90);
+  --glass-border: rgba(16, 36, 58, 0.12);
+  --glass-shadow: 0 18px 36px -14px rgba(16, 36, 58, 0.14);
   --glass-blur: 16px;
+
+  /* Superadmin Light Mode Tokens */
+  --admin-bg: #FAF8F3;
+  --admin-sidebar: #FFFFFF;
+  --admin-card: #FFFFFF;
+  --admin-elevated: #F4EFE6;
+  --admin-hover: #EAE4D7;
+  --admin-input: #FAF8F3;
+  --admin-border: rgba(16, 36, 58, 0.13);
+  --admin-text: #10243A;
+  --admin-muted: #64748B;
+  --admin-accent: #B8955A;
+  --admin-accent-strong: #9C783C;
+  --admin-accent-soft: rgba(184, 149, 90, 0.14);
+  --admin-cta-text: #FFFFFF;
+  --admin-success: #15803D;
+  --admin-warning: #D97706;
+  --admin-danger: #DC2626;
+  --admin-info: #2563EB;
+}
+
+:root,
+.dark {
+  /* Dark Theme (Always Active) — Deep Ocean Navy & Champagne Gold */
+  --bg: #0B1725;
+  --surface: #101E2E;
+  --header-bg: #101E2E;
+  --hero-bg: #0D1B2A;
+  --bg-secondary: #142438;
+  --footer-bg: #080F19;
+  --footer-text: #F8F6F0;
+  --footer-muted: #B3BFCC;
+
+  --border: rgba(212, 180, 119, 0.16);
+  --border-strong: rgba(212, 180, 119, 0.30);
+
+  /* Dark Mode - Layered Surfaces */
+  --bg-sidebar: #101E2E;
+  --bg-card: #101E2E;
+  --bg-elevated: #142438;
+  --bg-hover: #192D45;
+  --bg-modal: #101E2E;
+  --bg-table-header: #142438;
+  --bg-input: #0D1B2A;
+
+  /* Brand Accents */
+  --gold: #D4B477;
+  --gold-soft: rgba(212, 180, 119, 0.12);
+  --primary: #D4B477;
+  --primary-hover: #DFC38C;
+  --cta-text: #10243A;
+  --secondary: #F8F6F0;
+
+  --success: #34D399;
+  --danger: #F87171;
+  --warning: #FBBF24;
+  --info: #D4B477;
+
+  /* Typography */
+  --text-primary: #F8F6F0;
+  --text-secondary: #B3BFCC;
+
+  /* Refined Surface Elevation */
+  --glass-bg: rgba(16, 30, 46, 0.88);
+  --glass-border: rgba(212, 180, 119, 0.18);
+  --glass-shadow: 0 20px 48px -14px rgba(0, 0, 0, 0.55);
+  --glass-blur: 16px;
+
+  /* Superadmin Primary Dark Mode Tokens (FisherP Ops) */
+  --admin-bg: #0B1220;
+  --admin-sidebar: #0D1726;
+  --admin-card: #151F2E;
+  --admin-elevated: #1C293A;
+  --admin-hover: #223247;
+  --admin-input: #0B1220;
+  --admin-border: #293648;
+  --admin-text: #F4F6FA;
+  --admin-muted: #94A3B8;
+  --admin-accent: #B8955A;
+  --admin-accent-strong: #D4B477;
+  --admin-accent-soft: rgba(184, 149, 90, 0.15);
+  --admin-cta-text: #10243A;
+  --admin-success: #22C58B;
+  --admin-warning: #F0B44D;
+  --admin-danger: #EF5B67;
+  --admin-info: #60A5FA;
+}
+
+.admin-theme {
+  --bg: var(--admin-bg);
+  --surface: var(--admin-card);
+  --border: var(--admin-border);
+  --text-primary: var(--admin-text);
+  --text-secondary: var(--admin-muted);
 }
 
 @layer base {
@@ -112,8 +212,13 @@
   /* Temporary transition helper applied only during active theme toggles */
   .theme-transition,
   .theme-transition * {
-    transition: background-color 300ms ease, border-color 300ms ease, color 300ms ease, fill 300ms ease, stroke 300ms ease !important;
+    transition: background-color 280ms ease, border-color 280ms ease, color 280ms ease, fill 280ms ease, stroke 280ms ease !important;
     transition-delay: 0s !important;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 5.5rem;
   }
 
   html,
@@ -126,54 +231,64 @@
 
   body {
     margin: 0;
-    font-family: 'Outfit', 'Manrope', sans-serif;
+    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
-  h1, h2, h3, h4, h5, h6 {
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
     color: var(--text-primary);
-    letter-spacing: -0.025em;
-    font-weight: 800;
+    letter-spacing: -0.02em;
   }
 
-  p, span, label, input, button {
-    font-weight: 500;
+  ::selection {
+    background-color: var(--gold-soft);
+    color: var(--text-primary);
   }
+
 }
 
 @layer components {
   @reference "tailwindcss";
 
-  /* Glassmorphic panel layout */
+  .font-display {
+    font-family: "Cormorant Garamond", Georgia, serif;
+  }
+
+  /* Refined panel layout */
   .glass-card {
     background: var(--glass-bg);
     backdrop-filter: blur(var(--glass-blur));
     -webkit-backdrop-filter: blur(var(--glass-blur));
-    border: 1px solid var(--glass-border);
+    border: 1px solid var(--border);
     box-shadow: var(--glass-shadow);
     border-radius: 1rem;
     padding: 1.5rem;
-    transition: all 300ms ease;
+    transition: all 280ms ease;
   }
 
   .glass-card:hover {
-    box-shadow: 0 10px 30px -10px rgba(0,0,0,0.1);
-    border-color: var(--primary);
+    box-shadow: 0 18px 40px -14px rgba(16, 36, 58, 0.14);
+    border-color: var(--gold);
   }
 
   .glass-card-no-hover {
     background: var(--glass-bg);
     backdrop-filter: blur(var(--glass-blur));
     -webkit-backdrop-filter: blur(var(--glass-blur));
-    border: 1px solid var(--glass-border);
+    border: 1px solid var(--border);
     box-shadow: var(--glass-shadow);
     border-radius: 1rem;
     padding: 1.5rem;
   }
 
   .glass-input {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--bg-input);
     border: 1px solid var(--border);
     color: var(--text-primary);
     border-radius: 0.75rem;
@@ -183,12 +298,8 @@
   }
 
   .glass-input:focus {
-    border-color: var(--primary);
-    box-shadow: 0 0 0 4px rgba(2, 132, 199, 0.1);
-  }
-
-  .dark .glass-input {
-    background: rgba(0, 0, 0, 0.2);
+    border-color: var(--gold);
+    box-shadow: 0 0 0 4px var(--gold-soft);
   }
 
   .surface-card {
@@ -196,33 +307,33 @@
     border: 1px solid var(--border);
     border-radius: 1rem;
     padding: 1.5rem;
-    box-shadow: 0 1px 3px 0 rgba(0,0,0,0.05);
+    box-shadow: 0 4px 16px -4px rgba(16, 36, 58, 0.06);
   }
 
-  /* Custom animated scrollbar */
+  /* Custom scrollbar */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
-  
+
   ::-webkit-scrollbar-track {
     background: transparent;
   }
-  
+
   ::-webkit-scrollbar-thumb {
-    background: var(--border);
+    background: var(--border-strong);
     border-radius: 9999px;
   }
-  
+
   ::-webkit-scrollbar-thumb:hover {
-    background: var(--primary);
+    background: var(--gold);
   }
 
   /* Sidebar styling */
   .sidebar-link-active {
-    background: linear-gradient(135deg, rgba(2, 132, 199, 0.15) 0%, rgba(2, 132, 199, 0.05) 100%);
-    color: var(--primary);
-    border-left: 4px solid var(--primary);
+    background: var(--gold-soft);
+    color: var(--text-primary);
+    border-left: 3px solid var(--gold);
   }
 
   .sidebar-link {
@@ -231,24 +342,20 @@
     gap: 0.75rem;
     padding: 0.75rem 1rem;
     border-radius: 0.75rem;
+    border-left: 3px solid transparent;
     font-size: 0.875rem;
     font-weight: 600;
-    transition: all 200ms ease;
-    color: #475569;
+    transition: background-color 200ms ease, color 200ms ease, border-color 200ms ease;
+    color: var(--text-secondary);
   }
 
   .sidebar-link:hover {
-    background-color: rgb(241 245 249);
-    color: var(--primary);
+    background-color: var(--bg-hover);
+    color: var(--text-primary);
   }
 
-  .dark .sidebar-link {
-    color: #9ca3af;
-  }
-
-  .dark .sidebar-link:hover {
-    background-color: rgba(15, 23, 42, 0.5);
-    color: var(--primary);
+  .dark .sidebar-link-active {
+    color: var(--gold);
   }
 
   /* Mobile bottom navigation spacing */

@@ -14,8 +14,9 @@ import { fetchCustomers, createCustomer, updateCustomer, deleteCustomer } from "
 import { usePermission } from "@/hooks/usePermission";
 import { useToast } from "@/components/shared/toast-provider";
 import { motion, AnimatePresence } from "framer-motion";
+import { formatINR as baseFormatINR } from "@/utils/currency";
 
-const INR = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n || 0);
+const INR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 0 });
 
 const BUYER_TYPE_LABELS = {
   retail:    "Retailer",

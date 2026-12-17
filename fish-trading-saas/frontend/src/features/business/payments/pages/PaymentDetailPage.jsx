@@ -7,16 +7,14 @@ import {
 } from "lucide-react";
 import Card from "@/components/ui/card";
 import Button from "@/components/ui/button";
-import { fetchPaymentDetails, approvePayment, markPaymentPaid, reversePayment, cancelPayment } from "@/services/paymentService";
+import { fetchPaymentDetails, submitPaymentForApproval, approvePayment, markPaymentPaid, reversePayment, cancelPayment } from "@/services/paymentService";
+
+const isInboundPayment = (paymentType) => ["sale", "credit", "inbound"].includes(paymentType);
 import { usePermission } from "@/hooks/usePermission";
 import { useToast } from "@/components/shared/toast-provider";
+import { formatINR as baseFormatINR, formatIndianNumber } from "@/utils/currency";
 
-const formatINR = (n) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 2,
-  }).format(n || 0);
+const formatINR = (n) => baseFormatINR(n || 0, { maximumFractionDigits: 2 });
 
 const formatDate = (ds) => {
   if (!ds) return "—";
@@ -99,16 +97,16 @@ export default function PaymentDetailPage() {
           
           <div className="flex flex-wrap items-center gap-3 mb-2">
             <h2 className="text-3xl font-black tracking-tight text-textPrimary flex items-center gap-2">
-              {payment.payment_type === 'inbound' ? <ArrowDownLeft className="text-primary"/> : <ArrowUpRight className="text-danger"/>}
+              {isInboundPayment(payment.payment_type) ? <ArrowDownLeft className="text-primary"/> : <ArrowUpRight className="text-danger"/>}
               {payment.reference_number || `PAY-${payment.id.toString().padStart(5, '0')}`}
             </h2>
             
             <span className={`px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border flex items-center gap-1.5
-              ${isPaid ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 
+              ${isPaid ? 'bg-success/15 text-success border-success/30' : 
                 isDraft ? 'bg-hover text-textPrimary border-border' : 
-                isPending ? 'bg-amber-100 text-warning border-warning/30' :
-                isApproved ? 'bg-primary/20 text-primaryHover border-indigo-200' :
-                'bg-rose-100 text-rose-700 border-rose-200'
+                isPending ? 'bg-warning/15 text-warning border-warning/30' :
+                isApproved ? 'bg-primary/15 text-primary border-primary/30' :
+                'bg-danger/15 text-danger border-danger/30'
               }`}>
               {isPaid && <CheckCircle size={14}/>}
               {isPending && <Clock size={14}/>}
@@ -139,13 +137,13 @@ export default function PaymentDetailPage() {
         <div className="flex flex-wrap gap-2 md:justify-end">
           {isDraft && (
             <>
-              <Button onClick={() => handleAction(approvePayment, 'submit for approval')} disabled={processing} className="bg-primary text-white hover:bg-primaryHover font-bold">Request Approval</Button>
+              <Button onClick={() => handleAction(submitPaymentForApproval, 'submit for approval')} disabled={processing} className="bg-primary text-ctaText hover:bg-primaryHover font-bold">Request Approval</Button>
               <Button onClick={() => handleAction(markPaymentPaid, 'process as paid')} disabled={processing} className="bg-success text-white hover:bg-emerald-700 font-bold">Mark Paid</Button>
             </>
           )}
           {isPending && isFinance && (
             <>
-              <Button onClick={() => handleAction(approvePayment, 'approve')} disabled={processing} className="bg-primary text-white hover:bg-primaryHover font-bold">Approve Payment</Button>
+              <Button onClick={() => handleAction(approvePayment, 'approve')} disabled={processing} className="bg-primary text-ctaText hover:bg-primaryHover font-bold">Approve Payment</Button>
               <Button onClick={() => handleAction(cancelPayment, 'reject', true)} disabled={processing} variant="danger" className="bg-rose-100 text-rose-700 hover:bg-rose-200 font-bold">Reject</Button>
             </>
           )}
@@ -193,7 +191,7 @@ export default function PaymentDetailPage() {
                 </div>
                 <div>
                   <p className="text-xs font-black text-textSecondary/70 uppercase tracking-widest mb-1.5">Transaction Amount</p>
-                  <p className="font-black text-2xl text-slate-900 tracking-tight">{formatINR(payment.amount)}</p>
+                  <p className="font-black text-2xl text-textPrimary tracking-tight">{formatINR(payment.amount)}</p>
                 </div>
                 <div>
                   <p className="text-xs font-black text-textSecondary/70 uppercase tracking-widest mb-1.5">Payment Method</p>
@@ -241,7 +239,7 @@ export default function PaymentDetailPage() {
                       </div>
                       <div>
                         <p className="font-bold text-textPrimary">
-                          {payment.payment_type === 'inbound' ? `Invoice: ${payment.sale_invoice_number}` : `Batch: ${payment.purchase_batch_number}`}
+                          {isInboundPayment(payment.payment_type) ? `Invoice: ${payment.sale_invoice_number}` : `Batch: ${payment.purchase_batch_number}`}
                         </p>
                         <p className="text-xs font-medium text-textSecondary mt-0.5">Primary Allocation</p>
                       </div>
@@ -459,13 +457,13 @@ export default function PaymentDetailPage() {
                     </div>
                     <div className="grid grid-cols-[1fr_80px_80px] gap-2 font-semibold">
                       <span className="text-primary">{je.account_debit}</span>
-                      <span className="text-right">{formatINR(je.amount).replace('₹', '')}</span>
+                      <span className="text-right">{formatIndianNumber(je.amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                       <span className="text-right text-textSecondary">-</span>
                     </div>
                     <div className="grid grid-cols-[1fr_80px_80px] gap-2 font-semibold mt-1">
                       <span className="pl-4">{je.account_credit}</span>
                       <span className="text-right text-textSecondary">-</span>
-                      <span className="text-right">{formatINR(je.amount).replace('₹', '')}</span>
+                      <span className="text-right">{formatIndianNumber(je.amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                   </div>
                 ))}

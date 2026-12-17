@@ -9,17 +9,27 @@ User = get_user_model()
 
 
 class BranchSerializer(serializers.ModelSerializer):
+    staff_count = serializers.SerializerMethodField()
+
     class Meta:
         model = Branch
-        fields = ['id', 'name', 'code', 'address', 'contact_phone', 'is_active', 'created_at']
-        read_only_fields = ['id', 'created_at']
+        fields = ['id', 'name', 'code', 'address', 'contact_phone', 'is_active', 'staff_count', 'created_at']
+        read_only_fields = ['id', 'staff_count', 'created_at']
+
+    def get_staff_count(self, obj):
+        return obj.staff.count()
 
 
 class OrganizationDepartmentSerializer(serializers.ModelSerializer):
+    staff_count = serializers.SerializerMethodField()
+
     class Meta:
         model = OrganizationDepartment
-        fields = ['id', 'name', 'description', 'is_active', 'created_at']
-        read_only_fields = ['id', 'created_at']
+        fields = ['id', 'name', 'description', 'is_active', 'staff_count', 'created_at']
+        read_only_fields = ['id', 'staff_count', 'created_at']
+
+    def get_staff_count(self, obj):
+        return obj.staff.count()
 
 
 class ShiftSerializer(serializers.ModelSerializer):
@@ -30,16 +40,37 @@ class ShiftSerializer(serializers.ModelSerializer):
 
 
 class OrganizationRoleSerializer(serializers.ModelSerializer):
+    staff_count = serializers.SerializerMethodField()
+    assigned_branches = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.all(), many=True, required=False
+    )
+
     class Meta:
         model = OrganizationRole
-        fields = ['id', 'name', 'description', 'base_role_mapping', 'permissions', 'is_active', 'created_at']
-        read_only_fields = ['id', 'created_at']
+        fields = [
+            'id', 'name', 'description', 'base_role_mapping',
+            'scope_type', 'assigned_branches', 'permissions',
+            'is_active', 'staff_count', 'created_at',
+        ]
+        read_only_fields = ['id', 'staff_count', 'created_at']
+
+    def validate_assigned_branches(self, branches):
+        request = self.context.get('request')
+        if request and request.user and not getattr(request.user, 'is_platform_user', False):
+            company_id = getattr(request.user, 'company_id', None)
+            for b in branches:
+                if b.company_id != company_id:
+                    raise serializers.ValidationError("All assigned branches must belong to your organization.")
+        return branches
+
+    def get_staff_count(self, obj):
+        return obj.staff.count()
 
 
 class UserNestedSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'phone', 'role', 'is_active']
+        fields = ['id', 'username', 'first_name', 'last_name', 'email', 'phone', 'role', 'is_active']
         read_only_fields = ['id']
 
 
@@ -50,6 +81,13 @@ class StaffProfileSerializer(serializers.ModelSerializer):
     user_id = serializers.PrimaryKeyRelatedField(
         queryset=User.objects.all(), source='user', write_only=True, required=False
     )
+
+    def validate_user_id(self, value):
+        request = self.context.get('request')
+        if request and request.user and not getattr(request.user, 'is_platform_user', False):
+            if getattr(value, 'company_id', None) != getattr(request.user, 'company_id', None):
+                raise serializers.ValidationError("Cannot assign staff profile for a user outside your workspace.")
+        return value
     
     branch_detail = BranchSerializer(source='branch', read_only=True)
     department_detail = OrganizationDepartmentSerializer(source='department', read_only=True)

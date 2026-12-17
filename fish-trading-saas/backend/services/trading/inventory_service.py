@@ -70,7 +70,13 @@ class InventoryService(BaseService):
         if inventory.remaining_packages <= inventory.reorder_level:
             inventory_id = getattr(inventory, 'id', None)
             if inventory_id:
-                inventory_low_stock_whatsapp_task.delay(inventory_id)
+                def _dispatch_low_stock_alert(inv_id=inventory_id):
+                    try:
+                        inventory_low_stock_whatsapp_task.delay(inv_id)
+                    except Exception:
+                        pass
+
+                transaction.on_commit(_dispatch_low_stock_alert)
         
         fish = getattr(sale.batch, 'fish', None)
         StockMovement.objects.create(

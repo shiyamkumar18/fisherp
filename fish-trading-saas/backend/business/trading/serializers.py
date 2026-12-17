@@ -97,12 +97,31 @@ class FishSerializer(serializers.ModelSerializer):
         return data
 
     def validate(self, data):
-        unit_type = data.get('unit_type')
-        box_weight_kg = data.get('box_weight_kg')
-        if unit_type == 'box' and not box_weight_kg:
+        instance = getattr(self, 'instance', None)
+        unit_type = data.get('unit_type', getattr(instance, 'unit_type', None))
+        box_weight_kg = data.get('box_weight_kg', getattr(instance, 'box_weight_kg', None))
+        if unit_type == 'box' and (box_weight_kg is None or box_weight_kg <= 0):
             raise serializers.ValidationError({
-                'box_weight_kg': 'Box weight is required when unit type is box.'
+                'box_weight_kg': 'Box weight must be greater than 0 when unit type is box.'
             })
+
+        name = data.get('name')
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        if name and user:
+            if hasattr(Fish.objects, 'for_user'):
+                qs = Fish.objects.for_user(user)
+            elif getattr(user, 'company_id', None):
+                qs = Fish.objects.filter(company_id=user.company_id)
+            else:
+                qs = Fish.objects.filter(tenant=user)
+            qs = qs.filter(name__iexact=name.strip())
+            if instance is not None:
+                qs = qs.exclude(pk=instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError({
+                    'name': 'A fish species with this name already exists.'
+                })
         return data
 
 
@@ -230,6 +249,50 @@ class BuyerSerializer(serializers.ModelSerializer):
         return data
 
 
+class PurchaseBatchListSerializer(serializers.ModelSerializer):
+    purchase_type_display = serializers.CharField(source='get_purchase_type_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    supplier_name = serializers.CharField(source='supplier.name', read_only=True)
+    fish_name = serializers.CharField(source='fish.name', read_only=True)
+    remaining_packages = serializers.IntegerField(source='get_remaining_packages', read_only=True)
+    sold_packages = serializers.IntegerField(source='get_sold_packages', read_only=True)
+    tenant_name = serializers.CharField(source='tenant.username', read_only=True)
+    company_name = serializers.CharField(source='company.name', read_only=True)
+    workflow_state_display = serializers.CharField(source='get_workflow_state_display', read_only=True)
+
+    class Meta:
+        model = PurchaseBatch
+        fields = [
+            'id', 'batch_number', 'purchase_type', 'purchase_type_display',
+            'supplier', 'supplier_name', 'fisherman_name', 'place_of_buying',
+            'fish', 'fish_name', 'fish_category',
+            'date', 'number_of_packages', 'package_weight', 'total_weight',
+            'price_per_kg', 'fish_cost',
+            'labour_cost', 'ice_cost', 'transport_cost', 'commission_cost', 'other_cost',
+            'total_expense', 'actual_cost_per_kg', 'cost_per_package',
+            'amount_paid', 'pending_amount', 'status', 'status_display',
+            'workflow_state', 'workflow_state_display',
+            'quality_grade', 'freshness_score', 'quality_score',
+            'estimated_expiry_date', 'notes',
+            'remaining_packages', 'sold_packages',
+            'created_at', 'updated_at',
+            'tenant', 'tenant_name', 'company', 'company_name', 'branch'
+        ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        if request and request.user and request.user.is_sales_staff:
+            for field in (
+                'price_per_kg', 'fish_cost', 'labour_cost', 'ice_cost',
+                'transport_cost', 'commission_cost', 'other_cost',
+                'total_expense', 'actual_cost_per_kg', 'cost_per_package',
+                'amount_paid', 'pending_amount',
+            ):
+                data[field] = None
+        return data
+
+
 class PurchaseBatchSerializer(serializers.ModelSerializer):
     purchase_type_display = serializers.CharField(source='get_purchase_type_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
@@ -262,7 +325,7 @@ class PurchaseBatchSerializer(serializers.ModelSerializer):
             'estimated_expiry_date', 'notes',
             'remaining_packages', 'sold_packages',
             'created_at', 'updated_at',
-            'tenant', 'tenant_name', 'company', 'company_name'
+            'tenant', 'tenant_name', 'company', 'company_name', 'branch'
         ]
         read_only_fields = [
             'total_weight', 'fish_cost', 'total_expense', 'actual_cost_per_kg',
@@ -350,6 +413,51 @@ class PurchaseBatchSerializer(serializers.ModelSerializer):
         return data
 
 
+class _SaleListSerializer(serializers.ListSerializer):
+    """Pre-warm MarketFishPrice averages for all fish in a page in 1-2 bulk queries."""
+
+    def to_representation(self, data):
+        iterable = data.all() if isinstance(data, serializers.models.Manager) else data
+        items = list(iterable)
+        fish_ids = {
+            item.batch.fish_id
+            for item in items
+            if getattr(item, 'selling_price_per_kg', None)
+            and getattr(item, 'batch', None)
+            and getattr(item.batch, 'fish_id', None)
+            and f"avg_price_{item.batch.fish_id}" not in self.child.context
+        }
+        if fish_ids:
+            from datetime import timedelta
+            from django.db.models import Avg
+            from django.utils import timezone
+            from business.trading.models import MarketFishPrice
+
+            thirty_days_ago = timezone.now() - timedelta(days=30)
+            recent_avgs = {
+                row['fish_id']: row['avg']
+                for row in MarketFishPrice.objects.filter(
+                    fish_id__in=fish_ids,
+                    recorded_at__gte=thirty_days_ago,
+                )
+                .values('fish_id')
+                .annotate(avg=Avg('price_per_kg'))
+            }
+            missing_ids = fish_ids - set(recent_avgs.keys())
+            fallback_avgs = {}
+            if missing_ids:
+                fallback_avgs = {
+                    row['fish_id']: row['avg']
+                    for row in MarketFishPrice.objects.filter(fish_id__in=missing_ids)
+                    .values('fish_id')
+                    .annotate(avg=Avg('price_per_kg'))
+                }
+            for fid in fish_ids:
+                self.child.context[f"avg_price_{fid}"] = recent_avgs.get(fid) or fallback_avgs.get(fid)
+
+        return [self.child.to_representation(item) for item in items]
+
+
 class SaleSerializer(serializers.ModelSerializer):
     sale_type_display = serializers.CharField(source='get_sale_type_display', read_only=True)
     payment_status_display = serializers.CharField(source='get_payment_status_display', read_only=True)
@@ -362,6 +470,7 @@ class SaleSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Sale
+        list_serializer_class = _SaleListSerializer
         fields = [
             'id', 'invoice_number', 'sale_type', 'sale_type_display',
             'batch', 'batch_number', 'buyer', 'buyer_name',
@@ -374,7 +483,7 @@ class SaleSerializer(serializers.ModelSerializer):
             'discount_amount', 'discount_percent', 'tax_percent', 'tax_amount', 'final_amount',
             'is_returned', 'return_date', 'return_reason', 'refund_amount',
             'notes', 'created_at', 'updated_at',
-            'tenant', 'tenant_name', 'company', 'company_name',
+            'tenant', 'tenant_name', 'company', 'company_name', 'branch',
             'pricing_warnings'
         ]
         read_only_fields = [
@@ -519,6 +628,38 @@ class PaymentAuditLogSerializer(serializers.ModelSerializer):
         model = PaymentAuditLog
         fields = ['id', 'action', 'changed_by', 'changed_by_name', 'timestamp', 'changes', 'reason']
 
+
+class PaymentListSerializer(serializers.ModelSerializer):
+    payment_type_display = serializers.CharField(source='get_payment_type_display', read_only=True)
+    payment_mode_display = serializers.CharField(source='get_payment_mode_display', read_only=True)
+    approval_status_display = serializers.CharField(source='get_approval_status_display', read_only=True)
+    buyer_name = serializers.CharField(source='buyer.name', read_only=True)
+    supplier_name = serializers.CharField(source='supplier.name', read_only=True)
+    sale_invoice_number = serializers.CharField(source='sale.invoice_number', read_only=True)
+    purchase_batch_number = serializers.CharField(source='purchase_batch.batch_number', read_only=True)
+    tenant_name = serializers.CharField(source='tenant.username', read_only=True)
+    company_name = serializers.CharField(source='company.name', read_only=True)
+
+    class Meta:
+        model = Payment
+        fields = [
+            'id', 'payment_type', 'payment_type_display',
+            'payment_mode', 'payment_mode_display',
+            'purchase_batch', 'sale', 'supplier', 'buyer',
+            'purchase_batch_number', 'sale_invoice_number',
+            'supplier_name', 'buyer_name',
+            'amount', 'date', 'reference_number',
+            'bank_name', 'account_number',
+            'is_cleared', 'cleared_date',
+            'notes', 'receipt_number',
+            'status', 'reconciliation_status', 'allocated_amount', 'unallocated_balance',
+            'submitted_for_approval_at', 'approved_at', 'paid_at',
+            'approval_status', 'approval_status_display',
+            'created_at', 'updated_at',
+            'tenant', 'tenant_name', 'company', 'company_name', 'branch'
+        ]
+
+
 class PaymentSerializer(serializers.ModelSerializer):
     payment_type_display = serializers.CharField(source='get_payment_type_display', read_only=True)
     payment_mode_display = serializers.CharField(source='get_payment_mode_display', read_only=True)
@@ -550,36 +691,48 @@ class PaymentSerializer(serializers.ModelSerializer):
             'approved_by', 'processed_by',
             'audit_logs', 'journal_entries',
             'created_at', 'updated_at',
-            'tenant', 'tenant_name', 'company', 'company_name'
+            'tenant', 'tenant_name', 'company', 'company_name', 'branch'
         ]
         read_only_fields = ['receipt_number', 'created_at', 'updated_at', 'tenant', 'company', 'allocated_amount', 'unallocated_balance']
 
+    def validate_amount(self, value):
+        if value is None or value <= 0:
+            raise serializers.ValidationError("Payment amount must be greater than 0.")
+        return value
+
     def validate(self, data):
         request = self.context.get('request')
-        if not request or not request.user:
-            return data
-        user = request.user
-        if user.is_superuser:
-            return data
-        supplier = data.get('supplier')
-        if supplier and not _is_in_user_scope(user, owner_user=supplier.tenant, company=supplier.company):
+        user = getattr(request, 'user', None) if request else None
+        supplier = data.get('supplier', getattr(self.instance, 'supplier', None))
+        buyer = data.get('buyer', getattr(self.instance, 'buyer', None))
+        purchase_batch = data.get('purchase_batch', getattr(self.instance, 'purchase_batch', None))
+        sale = data.get('sale', getattr(self.instance, 'sale', None))
+
+        if user and not user.is_superuser:
+            if supplier and not _is_in_user_scope(user, owner_user=supplier.tenant, company=supplier.company):
+                raise serializers.ValidationError({
+                    'supplier': 'Invalid supplier. Must belong to your organization.'
+                })
+            if buyer and not _is_in_user_scope(user, owner_user=buyer.tenant, company=buyer.company):
+                raise serializers.ValidationError({
+                    'buyer': 'Invalid buyer. Must belong to your organization.'
+                })
+            if purchase_batch and not _is_in_user_scope(user, owner_user=purchase_batch.tenant, company=purchase_batch.company):
+                raise serializers.ValidationError({
+                    'purchase_batch': 'Invalid purchase batch. Must belong to your organization.'
+                })
+            if sale and not _is_in_user_scope(user, owner_user=sale.tenant, company=sale.company):
+                raise serializers.ValidationError({
+                    'sale': 'Invalid sale. Must belong to your organization.'
+                })
+
+        if sale and buyer and sale.buyer_id != buyer.id:
             raise serializers.ValidationError({
-                'supplier': 'Invalid supplier. Must belong to your organization.'
+                'sale': 'Selected invoice does not belong to the chosen customer.'
             })
-        buyer = data.get('buyer')
-        if buyer and not _is_in_user_scope(user, owner_user=buyer.tenant, company=buyer.company):
+        if purchase_batch and supplier and purchase_batch.supplier_id != supplier.id:
             raise serializers.ValidationError({
-                'buyer': 'Invalid buyer. Must belong to your organization.'
-            })
-        purchase_batch = data.get('purchase_batch')
-        if purchase_batch and not _is_in_user_scope(user, owner_user=purchase_batch.tenant, company=purchase_batch.company):
-            raise serializers.ValidationError({
-                'purchase_batch': 'Invalid purchase batch. Must belong to your organization.'
-            })
-        sale = data.get('sale')
-        if sale and not _is_in_user_scope(user, owner_user=sale.tenant, company=sale.company):
-            raise serializers.ValidationError({
-                'sale': 'Invalid sale. Must belong to your organization.'
+                'purchase_batch': 'Selected purchase batch does not belong to the chosen supplier.'
             })
         return data
 
@@ -606,7 +759,7 @@ class InventorySerializer(serializers.ModelSerializer):
             'last_moved_at', 'last_moved_by',
             'needs_reorder', 'expiry_alert',
             'created_at', 'updated_at',
-            'tenant', 'tenant_name', 'company', 'company_name'
+            'tenant', 'tenant_name', 'company', 'company_name', 'branch'
         ]
         read_only_fields = ['created_at', 'updated_at', 'tenant', 'company']
         extra_kwargs = {

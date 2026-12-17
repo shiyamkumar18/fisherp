@@ -74,10 +74,10 @@ export function AttachmentUploader({ files, setFiles }) {
 
   const getFileIcon = (type, name) => {
     if (type.startsWith('image/')) return null;
-    if (type.startsWith('video/')) return <Film className="w-5 h-5 text-indigo-400" />;
+    if (type.startsWith('video/')) return <Film className="w-5 h-5 text-adminAccentStrong" />;
     if (type.startsWith('audio/')) return <Music className="w-5 h-5 text-sky-400" />;
     if (name.endsWith('.log') || type === 'text/plain') return <FileText className="w-5 h-5 text-amber-400" />;
-    return <FileText className="w-5 h-5 text-slate-400" />;
+    return <FileText className="w-5 h-5 text-adminMuted" />;
   };
 
   const formatSize = (bytes) => {
@@ -91,7 +91,7 @@ export function AttachmentUploader({ files, setFiles }) {
 
   return (
     <div className="space-y-3">
-      <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+      <label className="text-[11px] font-semibold text-adminMuted uppercase tracking-wider flex items-center gap-1.5">
         <UploadCloud size={14} /> Attachment Workspace
       </label>
 
@@ -114,8 +114,8 @@ export function AttachmentUploader({ files, setFiles }) {
         className={clsx(
           "w-full h-32 border-2 border-dashed rounded-xl flex flex-col items-center justify-center gap-2 cursor-pointer transition-all bg-white/[0.01]",
           dragActive 
-            ? "border-indigo-500 bg-indigo-500/[0.03]" 
-            : "border-white/10 hover:border-white/20 hover:bg-white/[0.02]"
+            ? "border-indigo-500 bg-adminAccentStrong/[0.03]" 
+            : "border-adminBorder hover:border-adminBorder hover:bg-adminCard"
         )}
       >
         <input
@@ -127,12 +127,12 @@ export function AttachmentUploader({ files, setFiles }) {
           aria-label="Select support attachment files"
           accept=".png,.jpg,.jpeg,.pdf,.csv,.zip,.json,.log,.mp4,.mp3"
         />
-        <UploadCloud className="w-8 h-8 text-slate-500" />
+        <UploadCloud className="w-8 h-8 text-adminMuted" />
         <div className="text-center">
-          <p className="text-xs font-medium text-slate-300">
-            Drag & drop files here, or <span className="text-indigo-400 hover:underline">browse</span>
+          <p className="text-xs font-medium text-adminText">
+            Drag & drop files here, or <span className="text-adminAccentStrong hover:underline">browse</span>
           </p>
-          <p className="text-[10px] text-slate-500 mt-1">
+          <p className="text-[10px] text-adminMuted mt-1">
             PNG, JPG, PDF, CSV, ZIP, JSON, LOG, MP4, MP3 (Max 25MB)
           </p>
           <p className="text-[10px] text-amber-400 mt-1">
@@ -147,10 +147,10 @@ export function AttachmentUploader({ files, setFiles }) {
           {files.map((file) => (
             <div 
               key={file.id} 
-              className="flex items-center gap-3 p-3 bg-white/[0.02] border border-white/5 rounded-xl hover:border-white/10 transition-all group"
+              className="flex items-center gap-3 p-3 bg-adminCard border border-adminBorder rounded-xl hover:border-adminBorder transition-all group"
             >
               {/* Thumbnail / Icon */}
-              <div className="w-10 h-10 rounded-lg bg-black/40 border border-white/10 overflow-hidden flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-lg bg-adminInput border border-adminBorder overflow-hidden flex items-center justify-center shrink-0">
                 {file.previewUrl ? (
                   <img src={file.previewUrl} alt={file.name} className="w-full h-full object-cover" />
                 ) : (
@@ -161,18 +161,18 @@ export function AttachmentUploader({ files, setFiles }) {
               {/* Progress and Details */}
               <div className="flex-1 min-w-0 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-medium text-slate-300 truncate">{file.name}</p>
+                  <p className="text-xs font-medium text-adminText truncate">{file.name}</p>
                   <button 
                     type="button" 
                     onClick={(e) => { e.stopPropagation(); removeFile(file.id); }}
                     aria-label={`Remove ${file.name}`}
-                    className="text-slate-500 hover:text-slate-300 p-0.5 rounded transition-colors"
+                    className="text-adminMuted hover:text-adminText p-0.5 rounded transition-colors"
                   >
                     <X size={12} />
                   </button>
                 </div>
                 
-                <p className="text-[10px] text-slate-500 flex items-center gap-2">
+                <p className="text-[10px] text-adminMuted flex items-center gap-2">
                   <span>{formatSize(file.size)}</span>
                   <span className="text-amber-400">Selected locally; not uploaded</span>
                 </p>

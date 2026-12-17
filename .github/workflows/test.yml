@@ -1,128 +1,279 @@
-name: Test Suite
+name: FisherP CI Suite
 
 on:
   push:
-    branches: [ main, develop, "copilot/**" ]
+    branches:
+      - main
+      - dev
+      - develop
+      - "copilot/**"
+      - "feature/**"
   pull_request:
-    branches: [ main, develop ]
+    branches:
+      - main
+      - dev
+      - develop
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  backend-checks:
+    name: Backend Checks & PostgreSQL Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     defaults:
       run:
         working-directory: fish-trading-saas/backend
-
-    strategy:
-      matrix:
-        python-version: ["3.12"]
 
     services:
       postgres:
         image: postgres:15-alpine
         env:
-          POSTGRES_DB: fisherp_test
-          POSTGRES_USER: fisherp_user
-          POSTGRES_PASSWORD: postgres_test_password
+          POSTGRES_USER: fisherp_admin
+          POSTGRES_PASSWORD: ci_postgres_admin_password
+          POSTGRES_DB: fisherp_ci_app
+        options: >-
+          --health-cmd="pg_isready -U fisherp_admin -d fisherp_ci_app"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
         ports:
           - 5432:5432
+
+      redis:
+        image: redis:7-alpine
         options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+        ports:
+          - 6379:6379
+
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings
+      SECRET_KEY: ci-ephemeral-test-secret-key-do-not-use-in-prod-32chars
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DB_ENGINE: postgresql
+      DB_NAME: fisherp_ci_app
+      DB_USER: fisherp_admin
+      DB_PASSWORD: ci_postgres_admin_password
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_SSLMODE: disable
+      TEST_DB_NAME: test_fisherp_ci
+      TEST_DB_USER: fisherp_test_runner
+      TEST_DB_PASSWORD: ci_test_runner_password
+      REDIS_URL: redis://127.0.0.1:6379/1
+      GOOGLE_OAUTH_CLIENT_ID: ci-dummy-google-client-id
+      GOOGLE_OAUTH_CLIENT_SECRET: ci-dummy-google-client-secret
 
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: "pip"
-          cache-dependency-path: fish-trading-saas/backend/requirements.txt
-
-      - name: Install dependencies
-        run: |
-          pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -r requirements-dev.txt
-
-      - name: Create required directories
-        run: mkdir -p logs
-
-      - name: Set up environment
-        run: |
-          cat > .env << 'EOF'
-          SECRET_KEY=ci-test-only-not-for-production-change-this-in-real-env
-          DEBUG=True
-          ALLOWED_HOSTS=localhost,127.0.0.1
-          DB_NAME=fisherp_test
-          DB_USER=fisherp_user
-          DB_PASSWORD=postgres_test_password
-          DB_HOST=localhost
-          DB_PORT=5432
-          EOF
-
-      - name: Run database migrations
-        run: python manage.py migrate --run-syncdb
-
-      - name: Run unit tests
-        run: |
-          python -m pytest \
-            accounts/tests/ \
-            trading/tests/ \
-            dashboard/tests/ \
-            subscriptions/tests/ \
-            companies/tests/ \
-            health/ \
-            tests/ \
-            --cov=. \
-            --cov-report=xml \
-            --cov-report=term-missing \
-            -v \
-            --tb=short \
-            -m "not slow" \
-            2>&1
-
-      - name: Run integration tests
-        run: |
-          python -m pytest \
-            -m "integration" \
-            --tb=short \
-            -v \
-            2>&1
-
-      - name: Upload coverage reports
-        uses: codecov/codecov-action@v4
-        if: always()
-        with:
-          file: fish-trading-saas/backend/coverage.xml
-          flags: unittests
-          fail_ci_if_error: false
-
-  lint:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: fish-trading-saas/backend
-
-    steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.5.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            fish-trading-saas/backend/requirements.txt
+            fish-trading-saas/backend/requirements-dev.txt
 
-      - name: Install lint tools
-        run: pip install flake8
-
-      - name: Lint with flake8
+      - name: Install backend dependencies
         run: |
-          flake8 . \
-            --config=.flake8 \
-            --statistics
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Provision isolated PostgreSQL test role & verify Redis
+        run: |
+          python -c "
+          import psycopg2, redis
+          conn = psycopg2.connect(
+              dbname='fisherp_ci_app',
+              user='fisherp_admin',
+              password='ci_postgres_admin_password',
+              host='127.0.0.1',
+              port=5432,
+          )
+          conn.autocommit = True
+          with conn.cursor() as cur:
+              cur.execute(\"SELECT 1 FROM pg_roles WHERE rolname = 'fisherp_test_runner'\")
+              if not cur.fetchone():
+                  cur.execute(\"CREATE ROLE fisherp_test_runner LOGIN PASSWORD 'ci_test_runner_password' NOSUPERUSER NOCREATEROLE CREATEDB\")
+          conn.close()
+          assert redis.Redis(host='127.0.0.1', port=6379, db=1).ping() is True
+          print('PostgreSQL isolated role and Redis verified.')
+          "
+
+      - name: Run Django system and migration consistency checks
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+
+      - name: Fatal syntax & undefined-name lint gate (flake8)
+        run: |
+          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics --exclude=.git,.venv,venv,migrations,node_modules,__pycache__,*.egg-info,dist,build,staticfiles
+
+      - name: Run full pytest suite on PostgreSQL with coverage
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings_test
+        run: |
+          mkdir -p test-results
+          pytest --create-db --timeout=120 \
+            --cov=. --cov-config=.coveragerc \
+            --cov-report=xml:test-results/coverage.xml \
+            --cov-report=term-missing:skip-covered \
+            --junitxml=test-results/backend-junit.xml \
+            -v --tb=short
+
+      - name: Summarize backend test & coverage results
+        if: always()
+        run: |
+          python -c "
+          import os, xml.etree.ElementTree as ET
+          lines = ['### Backend CI Summary (PostgreSQL 15 + Redis 7)', '']
+          junit = 'test-results/backend-junit.xml'
+          if os.path.exists(junit):
+              root = ET.parse(junit).getroot()
+              suites = [root] if root.tag == 'testsuite' else list(root.findall('testsuite'))
+              total = sum(int(s.attrib.get('tests', 0)) for s in suites)
+              failures = sum(int(s.attrib.get('failures', 0)) for s in suites)
+              errors = sum(int(s.attrib.get('errors', 0)) for s in suites)
+              skipped = sum(int(s.attrib.get('skipped', 0)) for s in suites)
+              elapsed = sum(float(s.attrib.get('time', 0)) for s in suites)
+              passed = max(0, total - failures - errors - skipped)
+              lines.append(f'| Total | Passed | Failed | Errors | Skipped | Duration |')
+              lines.append(f'|---:|---:|---:|---:|---:|---:|')
+              lines.append(f'| {total} | {passed} | {failures} | {errors} | {skipped} | {elapsed:.2f}s |')
+              lines.append('')
+          cov = 'test-results/coverage.xml'
+          if os.path.exists(cov):
+              croot = ET.parse(cov).getroot()
+              rate = float(croot.attrib.get('line-rate', 0)) * 100
+              lines.append(f'**Line Coverage:** {rate:.2f}%')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+              f.write('\n'.join(lines) + '\n')
+          "
+
+      - name: Upload backend test & coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-test-reports
+          path: fish-trading-saas/backend/test-results/
+          retention-days: 14
+
+  frontend-ci:
+    name: Frontend Tests & Production Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: fish-trading-saas/frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@cdca7365955ff42e72ea4f32e685e4fb3c8f3a28 # v4.3.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: fish-trading-saas/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Source hygiene check (no conflict markers)
+        run: |
+          node -e "
+          const fs = require('fs');
+          const path = require('path');
+          const bad = [];
+          function walk(dir) {
+            for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+              const p = path.join(dir, ent.name);
+              if (ent.isDirectory()) walk(p);
+              else if (/\.(js|jsx|ts|tsx|css|html)$/.test(ent.name)) {
+                const txt = fs.readFileSync(p, 'utf8');
+                if (/^(<<<<<<<|=======|>>>>>>>)/m.test(txt)) bad.push(p);
+              }
+            }
+          }
+          walk('src');
+          if (bad.length) { console.error('Conflict markers in:', bad); process.exit(1); }
+          console.log('Frontend source hygiene check passed.');
+          "
+
+      - name: Run Vitest unit & integration suite
+        run: |
+          mkdir -p test-results
+          npx vitest run --maxWorkers=1 --reporter=default --reporter=junit --outputFile=test-results/frontend-junit.xml
+
+      - name: Build production Vite bundle
+        run: npm run build
+
+      - name: Summarize frontend test results
+        if: always()
+        run: |
+          node -e "
+          const fs = require('fs');
+          const file = 'test-results/frontend-junit.xml';
+          if (!fs.existsSync(file)) process.exit(0);
+          const xml = fs.readFileSync(file, 'utf8');
+          const m = xml.match(/<testsuites[^>]*tests=\"(\d+)\"[^>]*failures=\"(\d+)\"[^>]*errors=\"(\d+)\"[^>]*skipped=\"(\d+)\"/) ||
+                    xml.match(/<testsuite[^>]*tests=\"(\d+)\"[^>]*failures=\"(\d+)\"[^>]*errors=\"(\d+)\"[^>]*skipped=\"(\d+)\"/);
+          if (m) {
+            const total = Number(m[1]), fail = Number(m[2]), err = Number(m[3]), skip = Number(m[4]);
+            const pass = Math.max(0, total - fail - err - skip);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              '### Frontend CI Summary\n\n| Total | Passed | Failed | Errors | Skipped |\n|---:|---:|---:|---:|---:|\n| ' +
+              total + ' | ' + pass + ' | ' + fail + ' | ' + err + ' | ' + skip + ' |\n');
+          }
+          "
+
+      - name: Upload frontend test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-test-reports
+          path: fish-trading-saas/frontend/test-results/
+          retention-days: 14
+
+  docker-build-check:
+    name: Docker Image Build Verification
+    needs:
+      - backend-checks
+      - frontend-ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+
+      - name: Verify backend Dockerfile build
+        uses: docker/build-push-action@471d1dc4e07e5cdedd4c2171150001c434f0b7a4 # v6.15.0
+        with:
+          context: fish-trading-saas
+          file: fish-trading-saas/backend/Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

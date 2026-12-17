@@ -94,6 +94,9 @@ class Payment(models.Model):
     company = models.ForeignKey('companies.Company', on_delete=models.CASCADE,
                                 related_name='payment_records', db_index=True,
                                 help_text="Company this payment belongs to")
+    branch = models.ForeignKey('organization.Branch', on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='payments', db_index=True,
+                               help_text="Branch where this payment was processed")
     created_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name='created_payments', help_text="User who created this record")
     updated_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
@@ -107,6 +110,11 @@ class Payment(models.Model):
         ordering = ['-date', '-created_at']
         indexes = [
             models.Index(fields=['company', 'date', 'payment_type']),
+            models.Index(
+                fields=['company', '-date', '-created_at'],
+                name='pay_comp_date_created_idx',
+                condition=models.Q(is_deleted=False),
+            ),
         ]
 
     def __str__(self):

@@ -11,7 +11,7 @@ class PlatformAdminSite(AdminSite):
 
     def has_permission(self, request):
         return request.user.is_active and request.user.is_authenticated and (
-            request.user.role in ['platform_operator', 'platform_support'] or request.user.is_superuser
+            request.user.role in ['platform_superadmin', 'platform_support', 'platform_operations'] or request.user.is_superuser
         )
 
     def index(self, request, extra_context=None):
@@ -24,7 +24,7 @@ class PlatformAdminSite(AdminSite):
             'active_subscriptions': Subscription.objects.filter(status='active').count(),
             'subscription_tiers': SubscriptionTier.objects.filter(is_active=True).count(),
             'total_users': User.objects.count(),
-            'platform_operators': User.objects.filter(role='platform_operator').count(),
+            'platform_operators': User.objects.filter(role='platform_superadmin').count(),
             'platform_support': User.objects.filter(role='platform_support').count(),
         }
 
@@ -41,7 +41,7 @@ class TenantAdminSite(AdminSite):
 
     def has_permission(self, request):
         return request.user.is_active and request.user.is_authenticated and (
-            request.user.role == 'tenant_admin' or  # noqa: W504
+            request.user.role in ['owner', 'organization_admin'] or
             request.user.is_superuser
         )
 
@@ -71,16 +71,12 @@ class StaffAdminSite(AdminSite):
 
     def has_permission(self, request):
         return request.user.is_active and request.user.is_authenticated and (
-            request.user.role == 'tenant_admin' or request.user.is_superuser
+            request.user.role in ['owner', 'organization_admin'] or request.user.is_superuser
         )
 
     def get_role_display(self, request):
-        role_names = {
-            'accountant': 'Accountant',
-            'trader': 'Trader',
-            'store': 'Store / Inventory',
-        }
-        return role_names.get(request.user.role, 'Staff')
+        from saas_platform.accounts.permissions import get_role_display_name
+        return get_role_display_name(request.user.role)
 
     def each_context(self, request):
         context = super().each_context(request)
@@ -90,16 +86,16 @@ class StaffAdminSite(AdminSite):
         return context
 
     def index(self, request, extra_context=None):
-        role = request.user.role
+        user = request.user
 
         context = {
             'staff_role': self.get_role_display(request),
-            'can_view_purchases': role in ['accountant', 'store'],
-            'can_view_sales': role in ['accountant', 'trader'],
+            'can_view_purchases': user.is_accountant or user.is_store or user.is_tenant_admin,
+            'can_view_sales': user.is_accountant or user.is_trader or user.is_tenant_admin,
             'can_view_payments': True,
-            'can_view_inventory': role in ['accountant', 'store'],
-            'can_view_buyers': role in ['accountant', 'trader'],
-            'can_view_suppliers': role in ['accountant', 'store'],
+            'can_view_inventory': user.is_accountant or user.is_store or user.is_tenant_admin,
+            'can_view_buyers': user.is_accountant or user.is_trader or user.is_tenant_admin,
+            'can_view_suppliers': user.is_accountant or user.is_store or user.is_tenant_admin,
         }
 
         extra_context = extra_context or {}
@@ -117,22 +113,22 @@ class PlatformAdminMixin:
     def has_view_permission(self, request, obj=None):
         if not request.user.is_authenticated:
             return False
-        return request.user.role in ['platform_operator', 'platform_support'] or request.user.is_superuser
+        return request.user.role in ['platform_superadmin', 'platform_support', 'platform_operations'] or request.user.is_superuser
 
     def has_add_permission(self, request):
         if not request.user.is_authenticated:
             return False
-        return request.user.role in ['platform_operator', 'platform_support'] or request.user.is_superuser
+        return request.user.role == 'platform_superadmin' or request.user.is_superuser
 
     def has_change_permission(self, request, obj=None):
         if not request.user.is_authenticated:
             return False
-        return request.user.role in ['platform_operator', 'platform_support'] or request.user.is_superuser
+        return request.user.role in ['platform_superadmin', 'platform_support'] or request.user.is_superuser
 
     def has_delete_permission(self, request, obj=None):
         if not request.user.is_authenticated:
             return False
-        return request.user.role in ['platform_operator'] or request.user.is_superuser
+        return request.user.role == 'platform_superadmin' or request.user.is_superuser
 
 
 class TenantAdminMixin:
@@ -140,7 +136,7 @@ class TenantAdminMixin:
         qs = super().get_queryset(request)
         if request.user.is_superuser:
             return qs
-        if request.user.role == 'tenant_admin' and request.user.company:
+        if request.user.role in ['owner', 'organization_admin'] and request.user.company:
             if 'company' in [f.name for f in qs.model._meta.get_fields()]:
                 return qs.filter(company=request.user.company)
             return qs.none()
@@ -149,28 +145,26 @@ class TenantAdminMixin:
     def has_view_permission(self, request, obj=None):
         if not request.user.is_authenticated:
             return False
-        if request.user.is_superuser or request.user.role == 'tenant_admin':
-            return True
-        return False
+        return bool(request.user.is_superuser or request.user.role in ['owner', 'organization_admin'])
 
     def has_add_permission(self, request):
         if not request.user.is_authenticated:
             return False
-        return request.user.role == 'tenant_admin' or request.user.is_superuser
+        return request.user.role in ['owner', 'organization_admin'] or request.user.is_superuser
 
     def has_change_permission(self, request, obj=None):
         if not request.user.is_authenticated:
             return False
-        return request.user.role == 'tenant_admin' or request.user.is_superuser
+        return request.user.role in ['owner', 'organization_admin'] or request.user.is_superuser
 
     def has_delete_permission(self, request, obj=None):
         if not request.user.is_authenticated:
             return False
-        return request.user.role == 'tenant_admin' or request.user.is_superuser
+        return request.user.role in ['owner', 'organization_admin'] or request.user.is_superuser
 
 
 class StaffAdminMixin:
-    ALLOWED_ROLES = ['tenant_admin']
+    ALLOWED_ROLES = ['owner', 'organization_admin']
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
@@ -192,14 +186,14 @@ class StaffAdminMixin:
     def has_add_permission(self, request):
         if not request.user.is_authenticated:
             return False
-        return request.user.role in ['accountant', 'tenant_admin'] or request.user.is_superuser
+        return request.user.role in ['accountant', 'finance_manager', 'owner', 'organization_admin'] or request.user.is_superuser
 
     def has_change_permission(self, request, obj=None):
         if not request.user.is_authenticated:
             return False
-        return request.user.role in self.ALLOWED_ROLES or request.user.role == 'tenant_admin' or request.user.is_superuser
+        return request.user.role in self.ALLOWED_ROLES or request.user.is_superuser
 
     def has_delete_permission(self, request, obj=None):
         if not request.user.is_authenticated:
             return False
-        return request.user.role == 'tenant_admin' or request.user.is_superuser
+        return request.user.role in ['owner', 'organization_admin'] or request.user.is_superuser

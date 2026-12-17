@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { 
-  Package, Plus, Search, Tag, Settings, 
+import {
+  Package, Plus, Search, Tag, Settings,
   Layers, Info, AlertTriangle, Trash2, CheckCircle, HelpCircle,
   TrendingUp, Download, X, SlidersHorizontal, Image as ImageIcon,
   Archive, Copy, MoreHorizontal, Activity, ArrowRight, Eye
@@ -9,17 +9,38 @@ import Card from "@/components/ui/card";
 import Input from "@/components/ui/input";
 import Button from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { fetchFishTypes, createFishType, deleteProduct } from "@/services/productService";
+import {
+  fetchFishTypes,
+  fetchFishDetail,
+  createFishType,
+  updateFishType,
+  deleteProduct,
+  fetchFishCategories,
+  createFishCategory,
+} from "@/services/productService";
 import { useToast } from "@/components/shared/toast-provider";
 import { usePermission } from "@/hooks/usePermission";
 import { DataTable } from "@/components/shared/data-table";
+import { formatINR } from "@/utils/currency";
+
+const UNIT_OPTIONS = [
+  { value: "kg", label: "Kilogram (KG)" },
+  { value: "box", label: "Box" },
+  { value: "piece", label: "Piece" },
+  { value: "bucket", label: "Bucket" },
+  { value: "tonne", label: "Tonne" },
+];
+
+const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
 
 export default function ProductsPage() {
   const [fishCatalog, setFishCatalog] = useState([]);
+  const [fishCategories, setFishCategories] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingProductId, setEditingProductId] = useState(null);
   const { push: toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -28,24 +49,20 @@ export default function ProductsPage() {
 
   // Form states
   const [name, setName] = useState("");
-  const [tamilName, setTamilName] = useState("");
-  const [scientificName, setScientificName] = useState("");
-  const [aliasNames, setAliasNames] = useState("");
-  const [category, setCategory] = useState("1"); // Category ID
+  const [category, setCategory] = useState("");
   const [status, setStatus] = useState("active");
   const [unitType, setUnitType] = useState("box");
-  const [boxWeight, setBoxWeight] = useState(20);
-  const [minPurchase, setMinPurchase] = useState(1);
-  const [spoilage, setSpoilage] = useState(5);
-  const [expiryDays, setExpiryDays] = useState(3);
-  const [coldStorage, setColdStorage] = useState(true);
-  
-  // Market states
-  const [marketTracking, setMarketTracking] = useState(true);
-  const [trackedCities, setTrackedCities] = useState("Chennai, Kochi");
-  const [margin, setMargin] = useState(15);
-  const [lowPriceAlert, setLowPriceAlert] = useState(200);
-  
+  const [boxWeight, setBoxWeight] = useState("20");
+  const [minPrice, setMinPrice] = useState("");
+  const [avgPrice, setAvgPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+
+  // Quick Category creation state inside modal
+  const [showQuickCategory, setShowQuickCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [newCategoryType, setNewCategoryType] = useState("saltwater");
+  const [creatingCategory, setCreatingCategory] = useState(false);
+
   // Advanced Filters
   const [showFilters, setShowFilters] = useState(false);
   const [filters, setFilters] = useState({
@@ -62,11 +79,15 @@ export default function ProductsPage() {
     setLoading(true);
     setError("");
     try {
-      const data = await fetchFishTypes();
+      const [data, cats] = await Promise.all([
+        fetchFishTypes(),
+        fetchFishCategories().catch(() => []),
+      ]);
       setFishCatalog(data);
+      setFishCategories(cats);
     } catch (e) {
       setError(e.message);
-      toast({ message: "Failed to load product catalog.", variant: "error" });
+      toast({ message: e?.message || "Failed to load product catalog.", variant: "error" });
     } finally {
       setLoading(false);
     }
@@ -76,56 +97,156 @@ export default function ProductsPage() {
     loadCatalog();
   }, []);
 
-  const handleOpenAdd = () => {
+  const resetForm = (defaultCategoryId = "") => {
+    setEditingProductId(null);
     setName("");
-    setTamilName("");
-    setScientificName("");
-    setAliasNames("");
-    setCategory("1");
+    setCategory(defaultCategoryId);
     setStatus("active");
     setUnitType("box");
-    setBoxWeight(20);
-    setMinPurchase(1);
-    setSpoilage(5);
-    setExpiryDays(3);
-    setColdStorage(true);
-    setMarketTracking(true);
-    setTrackedCities("Chennai, Kochi");
-    setMargin(15);
-    setLowPriceAlert(200);
+    setBoxWeight("20");
+    setMinPrice("");
+    setAvgPrice("");
+    setMaxPrice("");
+    setShowQuickCategory(false);
+    setNewCategoryName("");
+    setNewCategoryType("saltwater");
+  };
+
+  const handleOpenAdd = () => {
+    const firstCatId = fishCategories[0]?.id ? String(fishCategories[0].id) : "";
+    resetForm(firstCatId);
+    setShowQuickCategory(fishCategories.length === 0);
     setModalOpen(true);
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!name.trim()) {
+  const populateFormFromProduct = (product, asDuplicate = false) => {
+    setEditingProductId(asDuplicate ? null : product.id);
+    setName(asDuplicate ? `${product.name} (Copy)` : (product.name || ""));
+    setCategory(product.category ? String(product.category) : (fishCategories[0]?.id ? String(fishCategories[0].id) : ""));
+    setStatus(product.is_active === false ? "inactive" : "active");
+    setUnitType(product.unit_type || "box");
+    setBoxWeight(product.box_weight_kg ? String(product.box_weight_kg) : "20");
+    setMinPrice(product.min_price_per_kg != null && Number(product.min_price_per_kg) > 0 ? String(product.min_price_per_kg) : "");
+    setAvgPrice(product.avg_price_per_kg != null && Number(product.avg_price_per_kg) > 0 ? String(product.avg_price_per_kg) : "");
+    setMaxPrice(product.max_price_per_kg != null && Number(product.max_price_per_kg) > 0 ? String(product.max_price_per_kg) : "");
+    setShowQuickCategory(false);
+    setModalOpen(true);
+  };
+
+  const handleOpenEdit = async (row) => {
+    try {
+      const full = await fetchFishDetail(row.id);
+      populateFormFromProduct({ ...row, ...full }, false);
+    } catch {
+      populateFormFromProduct(row, false);
+    }
+  };
+
+  const handleOpenDuplicate = async (row) => {
+    try {
+      const full = await fetchFishDetail(row.id);
+      populateFormFromProduct({ ...row, ...full }, true);
+    } catch {
+      populateFormFromProduct(row, true);
+    }
+  };
+
+  const handleViewDetails = async (row) => {
+    setSelectedProduct(row);
+    try {
+      const full = await fetchFishDetail(row.id);
+      setSelectedProduct((prev) => (prev?.id === row.id ? { ...row, ...full } : prev));
+    } catch {
+      // Keep summary fields if detail lookup fails
+    }
+  };
+
+  const handleQuickCreateCategory = async () => {
+    if (!newCategoryName.trim()) {
+      toast({ message: "Category name is required.", variant: "error" });
+      return;
+    }
+    setCreatingCategory(true);
+    try {
+      const created = await createFishCategory({
+        name: newCategoryName.trim(),
+        category_type: newCategoryType,
+        is_active: true,
+      });
+      setFishCategories((prev) => [...prev, created]);
+      setCategory(String(created.id));
+      setNewCategoryName("");
+      setShowQuickCategory(false);
+      toast({ message: `Category "${created.name}" added.` });
+    } catch (err) {
+      toast({ message: err?.message || "Failed to create category.", variant: "error" });
+    } finally {
+      setCreatingCategory(false);
+    }
+  };
+
+  const submitProduct = async (overrideActive = null) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
       toast({ message: "Product name is required.", variant: "error" });
       return;
     }
-    setIsSubmitting(true);
-    if (unitType === "box" && boxWeight <= 0) {
+    if (!category) {
+      toast({ message: "Please select a category.", variant: "error" });
+      return;
+    }
+    const parsedBoxWeight = round2(boxWeight);
+    if (unitType === "box" && parsedBoxWeight <= 0) {
       toast({ message: "Box weight must be greater than zero.", variant: "error" });
       return;
     }
 
+    const parsedMin = minPrice === "" ? 0 : round2(minPrice);
+    const parsedAvg = avgPrice === "" ? 0 : round2(avgPrice);
+    const parsedMax = maxPrice === "" ? 0 : round2(maxPrice);
+    if (parsedMin < 0 || parsedAvg < 0 || parsedMax < 0) {
+      toast({ message: "Prices cannot be negative.", variant: "error" });
+      return;
+    }
+    if (parsedMax > 0 && parsedMin > parsedMax) {
+      toast({ message: "Minimum price cannot exceed maximum price.", variant: "error" });
+      return;
+    }
+
+    const isActive = overrideActive !== null ? overrideActive : status === "active";
     const payload = {
-      name,
+      name: trimmedName,
       category: Number(category),
       unit_type: unitType,
-      box_weight_kg: unitType === "box" ? Number(boxWeight) : 1.0,
-      is_active: true
+      box_weight_kg: unitType === "box" ? parsedBoxWeight : null,
+      min_price_per_kg: parsedMin,
+      avg_price_per_kg: parsedAvg,
+      max_price_per_kg: parsedMax,
+      is_active: isActive,
     };
 
+    setIsSubmitting(true);
     try {
-      await createFishType(payload);
-      toast({ message: "Product registered in catalog successfully!" });
+      if (editingProductId) {
+        await updateFishType(editingProductId, payload);
+        toast({ message: "Product updated successfully!" });
+      } else {
+        await createFishType(payload);
+        toast({ message: isActive ? "Product registered in catalog successfully!" : "Product saved as inactive." });
+      }
       setModalOpen(false);
+      setSelectedProduct(null);
       loadCatalog();
     } catch (err) {
-      toast({ message: err?.message || "Error registering product.", variant: "error" });
+      toast({ message: err?.message || "Error saving product.", variant: "error" });
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await submitProduct(null);
   };
 
   const handleDelete = async (id) => {
@@ -145,25 +266,30 @@ export default function ProductsPage() {
   const filteredCatalog = useMemo(() => {
     let result = fishCatalog.filter(item => {
       const matchSearch = item.name?.toLowerCase().includes(search.toLowerCase()) ||
-                          item.category_name?.toLowerCase().includes(search.toLowerCase()) ||
-                          item.unit_type?.toLowerCase().includes(search.toLowerCase());
-      
-      const matchCat = filters.category === 'all' || item.category_name?.toLowerCase() === filters.category.toLowerCase();
+        item.category_name?.toLowerCase().includes(search.toLowerCase()) ||
+        item.unit_type?.toLowerCase().includes(search.toLowerCase());
+
+      const matchCat = filters.category === 'all' || String(item.category) === filters.category;
+      const matchStatus =
+        filters.status === 'all' ||
+        (filters.status === 'active' && item.is_active !== false) ||
+        (filters.status === 'inactive' && item.is_active === false);
       const matchUnit = filters.unit === 'all' || item.unit_type?.toLowerCase() === filters.unit.toLowerCase();
-      
+
       let matchWeight = true;
-      if (filters.weight !== 'all' && item.box_weight_kg) {
-        if (filters.weight === '0-10') matchWeight = item.box_weight_kg <= 10;
-        else if (filters.weight === '10-20') matchWeight = item.box_weight_kg > 10 && item.box_weight_kg <= 20;
-        else if (filters.weight === '20+') matchWeight = item.box_weight_kg > 20;
+      const itemWeight = Number(item.box_weight_kg) || 0;
+      if (filters.weight !== 'all') {
+        if (filters.weight === '0-10') matchWeight = itemWeight > 0 && itemWeight <= 10;
+        else if (filters.weight === '10-20') matchWeight = itemWeight > 10 && itemWeight <= 20;
+        else if (filters.weight === '20+') matchWeight = itemWeight > 20;
       }
 
-      return matchSearch && matchCat && matchUnit && matchWeight;
+      return matchSearch && matchCat && matchStatus && matchUnit && matchWeight;
     });
 
     return result.sort((a, b) => {
-      let valA = a[sort.key] || '';
-      let valB = b[sort.key] || '';
+      let valA = a[sort.key] ?? '';
+      let valB = b[sort.key] ?? '';
       if (typeof valA === 'string') valA = valA.toLowerCase();
       if (typeof valB === 'string') valB = valB.toLowerCase();
       if (valA < valB) return sort.direction === 'asc' ? -1 : 1;
@@ -178,9 +304,12 @@ export default function ProductsPage() {
 
   // Derived KPIs
   const totalSpecies = fishCatalog.length;
-  const boxUnitsCount = fishCatalog.filter(f => f.unit_type === "box").length;
-  const avgPackSize = totalSpecies > 0 ? (fishCatalog.reduce((sum, f) => sum + (f.box_weight_kg || 0), 0) / totalSpecies).toFixed(1) : 0;
-  
+  const boxItems = fishCatalog.filter(f => f.unit_type === "box" && Number(f.box_weight_kg) > 0);
+  const boxUnitsCount = boxItems.length;
+  const avgPackSize = boxItems.length > 0
+    ? (boxItems.reduce((sum, f) => sum + (Number(f.box_weight_kg) || 0), 0) / boxItems.length).toFixed(1)
+    : "0.0";
+
   // Data Table Columns
   const columns = [
     {
@@ -193,10 +322,10 @@ export default function ProductsPage() {
             <ImageIcon size={18} className="text-textSecondary/70" />
           </div>
           <div className="flex flex-col">
-            <button onClick={() => setSelectedProduct(row)} className="font-black text-primary hover:text-indigo-800 transition-colors text-left text-[13px]">
+            <button onClick={() => handleViewDetails(row)} className="font-black text-primary hover:text-primaryHover transition-colors text-left text-[13px]">
               {row.name}
             </button>
-            <span className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-wider">{row.tamil_name || "Tamil Name N/A"}</span>
+            <span className="text-[10px] font-bold text-textSecondary uppercase tracking-wider">{row.category_name || "General"}</span>
           </div>
         </div>
       )
@@ -205,15 +334,11 @@ export default function ProductsPage() {
       key: "category_name",
       title: "Category",
       sortable: true,
-      render: (row) => {
-        const cat = (row.category_name || "General").toLowerCase();
-        let color = "bg-hover text-textPrimary border-border";
-        if (cat.includes("sea")) color = "bg-blue-100 text-blue-700 border-blue-200";
-        if (cat.includes("fresh")) color = "bg-cyan-100 text-cyan-700 border-cyan-200";
-        if (cat.includes("shell") || cat.includes("premium")) color = "bg-purple-100 text-purple-700 border-purple-200";
-        
-        return <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider border ${color}`}>{row.category_name || "General"}</span>;
-      }
+      render: (row) => (
+        <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider border bg-primary/10 text-primary border-primary/20">
+          {row.category_name || "General"}
+        </span>
+      )
     },
     {
       key: "unit_type",
@@ -231,8 +356,7 @@ export default function ProductsPage() {
       sortable: true,
       render: (row) => (
         <div className="flex items-center gap-2">
-          <span className="font-bold text-textPrimary">{row.box_weight_kg ? `${row.box_weight_kg} KG` : "—"}</span>
-          {row.unit_type === "box" && <span className="text-[9px] font-black uppercase tracking-widest text-primary bg-primary/10 px-1.5 py-0.5 rounded border border-primary/20">Editable</span>}
+          <span className="font-bold text-textPrimary">{row.unit_type === "box" && row.box_weight_kg ? `${row.box_weight_kg} KG` : "—"}</span>
         </div>
       )
     },
@@ -241,8 +365,8 @@ export default function ProductsPage() {
       title: "Status",
       sortable: false,
       render: (row) => (
-        <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wider bg-success/10 text-success border border-emerald-200">
-          <div className="w-1.5 h-1.5 rounded-full bg-success"></div> Active
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wider border ${row.is_active !== false ? "bg-success/10 text-success border-success/20" : "bg-surface text-textSecondary border-border"}`}>
+          <div className={`w-1.5 h-1.5 rounded-full ${row.is_active !== false ? "bg-success" : "bg-textSecondary"}`}></div> {row.is_active !== false ? "Active" : "Inactive"}
         </span>
       )
     },
@@ -252,16 +376,16 @@ export default function ProductsPage() {
       sortable: false,
       render: (row) => (
         <div className="flex items-center justify-end gap-1 transition-opacity">
-          <Button variant="ghost" size="iconSm" className="text-textSecondary/70 hover:text-primary hover:bg-primary/10" onClick={() => setSelectedProduct(row)} title="View Details">
+          <Button variant="ghost" size="iconSm" className="text-textSecondary hover:text-primary hover:bg-primary/10" onClick={() => handleViewDetails(row)} title="View Details">
             <Eye size={16} />
           </Button>
           {isEditable && (
-            <Button variant="ghost" size="iconSm" className="text-textSecondary/70 hover:text-success hover:bg-success/10" title="Edit">
+            <Button variant="ghost" size="iconSm" className="text-textSecondary hover:text-success hover:bg-success/10" onClick={() => handleOpenEdit(row)} title="Edit">
               <Settings size={16} />
             </Button>
           )}
           {canDelete("catalog") && (
-            <Button variant="ghost" size="iconSm" className="text-textSecondary/70 hover:text-danger hover:bg-danger/10" onClick={() => handleDelete(row.id)} title="Archive">
+            <Button variant="ghost" size="iconSm" className="text-textSecondary hover:text-danger hover:bg-danger/10" onClick={() => handleDelete(row.id)} title="Archive" disabled={isDeleting}>
               <Archive size={16} />
             </Button>
           )}
@@ -278,10 +402,10 @@ export default function ProductsPage() {
           <p className="text-xs text-textSecondary">Configure fish species taxonomy and unit weights for trading batches.</p>
         </div>
         {isEditable && (
-        <Button onClick={handleOpenAdd} className="flex items-center gap-2">
-          <Plus size={16} />
-          Register Species
-        </Button>
+          <Button onClick={handleOpenAdd} className="flex items-center gap-2">
+            <Plus size={16} />
+            Register Species
+          </Button>
         )}
       </div>
 
@@ -298,12 +422,12 @@ export default function ProductsPage() {
               </div>
             </div>
             <div className="mt-3 flex items-center gap-1.5 text-xs font-bold text-textSecondary">
-              <span className="text-success flex items-center"><TrendingUp size={14} className="mr-0.5"/> 2</span>
+              <span className="text-success flex items-center"><TrendingUp size={14} className="mr-0.5" /> 2</span>
               <span>added this month</span>
             </div>
           </div>
         </Card>
-        
+
         <Card className="relative overflow-hidden group">
           <div className="absolute inset-0 bg-gradient-to-br from-cyan-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
           <p className="text-xs font-black uppercase tracking-widest text-textSecondary/70 mb-1">Box Weight Units</p>
@@ -320,7 +444,7 @@ export default function ProductsPage() {
             </div>
           </div>
         </Card>
-        
+
         <Card className="relative overflow-hidden group">
           <div className="absolute inset-0 bg-gradient-to-br from-purple-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
           <p className="text-xs font-black uppercase tracking-widest text-textSecondary/70 mb-1">Average Pack Size</p>
@@ -343,9 +467,9 @@ export default function ProductsPage() {
       <div className="bg-card rounded-2xl shadow-sm border border-border p-4 flex flex-col md:flex-row gap-4 items-center justify-between relative z-20">
         <div className="relative w-full md:max-w-md group">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-textSecondary/70 group-focus-within:text-primary transition-colors" size={18} />
-          <input 
-            type="text" 
-            placeholder="Search fish name, category, trading unit..." 
+          <input
+            type="text"
+            placeholder="Search fish name, category, trading unit..."
             className="w-full h-12 pl-12 pr-10 bg-card border border-border rounded-xl font-medium text-sm text-textPrimary focus:bg-card focus:border-primary focus:ring-4 focus:ring-primary/10 outline-none transition-all placeholder:text-textSecondary/70"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -356,10 +480,10 @@ export default function ProductsPage() {
             </button>
           )}
         </div>
-        
+
         <div className="flex gap-2 w-full md:w-auto overflow-x-auto pb-2 md:pb-0 hide-scrollbar">
-          <Button 
-            variant="outline" 
+          <Button
+            variant="outline"
             onClick={() => setShowFilters(!showFilters)}
             className={`gap-2 font-bold whitespace-nowrap border-border h-12 rounded-xl transition-colors ${showFilters ? 'bg-primary/10 text-primaryHover border-indigo-200' : 'text-textSecondary hover:bg-card'}`}
           >
@@ -367,26 +491,26 @@ export default function ProductsPage() {
           </Button>
         </div>
       </div>
-      
+
       {/* Expanded Filter Bar */}
       {showFilters && (
         <div className="bg-card rounded-2xl shadow-sm border border-border p-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-5 animate-in fade-in slide-in-from-top-2 duration-200 relative z-10">
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-textSecondary uppercase tracking-wider">Category</label>
-            <select 
-              value={filters.category} onChange={e => setFilters({...filters, category: e.target.value})}
+            <select
+              value={filters.category} onChange={e => setFilters({ ...filters, category: e.target.value })}
               className="w-full h-10 px-3 bg-card border border-border rounded-lg text-sm font-semibold text-textPrimary outline-none focus:border-primary"
             >
               <option value="all">All Categories</option>
-              <option value="sea fish">Sea Fish</option>
-              <option value="freshwater fish">Freshwater</option>
-              <option value="shellfish">Shellfish</option>
+              {fishCategories.map(cat => (
+                <option key={cat.id} value={String(cat.id)}>{cat.name}</option>
+              ))}
             </select>
           </div>
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-textSecondary uppercase tracking-wider">Status</label>
-            <select 
-              value={filters.status} onChange={e => setFilters({...filters, status: e.target.value})}
+            <select
+              value={filters.status} onChange={e => setFilters({ ...filters, status: e.target.value })}
               className="w-full h-10 px-3 bg-card border border-border rounded-lg text-sm font-semibold text-textPrimary outline-none focus:border-primary"
             >
               <option value="all">Any Status</option>
@@ -396,19 +520,20 @@ export default function ProductsPage() {
           </div>
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-textSecondary uppercase tracking-wider">Trading Unit</label>
-            <select 
-              value={filters.unit} onChange={e => setFilters({...filters, unit: e.target.value})}
+            <select
+              value={filters.unit} onChange={e => setFilters({ ...filters, unit: e.target.value })}
               className="w-full h-10 px-3 bg-card border border-border rounded-lg text-sm font-semibold text-textPrimary outline-none focus:border-primary"
             >
               <option value="all">All Units</option>
-              <option value="box">Box</option>
-              <option value="kg">KG</option>
+              {UNIT_OPTIONS.map(u => (
+                <option key={u.value} value={u.value}>{u.label}</option>
+              ))}
             </select>
           </div>
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-textSecondary uppercase tracking-wider">Weight Range</label>
-            <select 
-              value={filters.weight} onChange={e => setFilters({...filters, weight: e.target.value})}
+            <select
+              value={filters.weight} onChange={e => setFilters({ ...filters, weight: e.target.value })}
               className="w-full h-10 px-3 bg-card border border-border rounded-lg text-sm font-semibold text-textPrimary outline-none focus:border-primary"
             >
               <option value="all">Any Weight</option>
@@ -447,357 +572,323 @@ export default function ProductsPage() {
                 <h3 className="font-black text-textPrimary text-lg leading-tight mb-1">{row.name}</h3>
                 <p className="text-xs font-bold text-textSecondary uppercase tracking-wider mb-3">{row.category_name || "General"} · {row.box_weight_kg ? `${row.box_weight_kg} KG` : "—"}</p>
                 <div className="flex justify-between items-center">
-                  <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-success/10 text-success border border-emerald-200">
-                    <div className="w-1.5 h-1.5 rounded-full bg-success"></div> Active
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider border ${row.is_active !== false ? "bg-success/10 text-success border-success/20" : "bg-surface text-textSecondary border-border"}`}>
+                    <div className={`w-1.5 h-1.5 rounded-full ${row.is_active !== false ? "bg-success" : "bg-textSecondary"}`}></div> {row.is_active !== false ? "Active" : "Inactive"}
                   </span>
-                  <Button variant="outline" size="sm" className="h-8 text-xs font-bold" onClick={() => setSelectedProduct(row)}>Details</Button>
+                  <Button variant="outline" size="sm" className="h-8 text-xs font-bold" onClick={() => handleViewDetails(row)}>Details</Button>
                 </div>
               </div>
             </div>
           )}
         />
       </Card>
-      
+
       {/* Product Details Drawer */}
       {selectedProduct && (
         <div className="fixed inset-0 z-50 flex justify-end">
           {/* Backdrop */}
-          <div 
-            className="absolute inset-0 bg-card/20 backdrop-blur-sm transition-opacity" 
+          <div
+            className="absolute inset-0 bg-bg/60 backdrop-blur-sm transition-opacity"
             onClick={() => setSelectedProduct(null)}
           ></div>
-          
+
           {/* Drawer Panel */}
-          <div className="relative w-full max-w-md h-full bg-card shadow-2xl flex flex-col animate-in slide-in-from-right duration-300">
+          <div className="relative w-full max-w-md h-full bg-card border-l border-border shadow-2xl flex flex-col animate-in slide-in-from-right duration-300">
             {/* Header */}
-            <div className="flex items-start justify-between p-6 border-b border-border/50 bg-card">
+            <div className="flex items-start justify-between p-6 border-b border-border bg-card">
               <div className="flex gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-card flex items-center justify-center shrink-0 border border-border shadow-sm">
-                  <ImageIcon size={28} className="text-textSecondary/70" />
+                <div className="w-14 h-14 rounded-2xl bg-surface flex items-center justify-center shrink-0 border border-border shadow-sm">
+                  <Package size={24} className="text-primary" />
                 </div>
                 <div>
                   <p className="text-xs font-black text-primary uppercase tracking-widest mb-1">{selectedProduct.category_name || "General"}</p>
                   <h2 className="text-2xl font-black text-textPrimary leading-tight mb-1">{selectedProduct.name}</h2>
-                  <p className="text-xs font-bold text-textSecondary uppercase tracking-wider">{selectedProduct.tamil_name || "Tamil Name N/A"}</p>
+                  <p className="text-xs font-bold text-textSecondary uppercase tracking-wider">{selectedProduct.is_active !== false ? "Active Species" : "Inactive"}</p>
                 </div>
               </div>
-              <button 
+              <button
                 onClick={() => setSelectedProduct(null)}
-                className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center text-textSecondary hover:bg-hover hover:text-textPrimary transition-colors"
+                className="w-10 h-10 rounded-full bg-surface border border-border flex items-center justify-center text-textSecondary hover:bg-hover hover:text-textPrimary transition-colors"
               >
                 <X size={20} />
               </button>
             </div>
-            
+
             {/* Scrollable Content */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-8">
-              
-              {/* Settings Section */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
               <div className="grid grid-cols-2 gap-4">
-                <div className="bg-card rounded-xl p-4 border border-border/50">
-                  <p className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-wider mb-1">Trading Unit</p>
+                <div className="bg-surface rounded-xl p-4 border border-border">
+                  <p className="text-[10px] font-bold text-textSecondary uppercase tracking-wider mb-1">Trading Unit</p>
                   <p className="font-bold text-textPrimary text-sm capitalize">{selectedProduct.unit_type_display || selectedProduct.unit_type}</p>
                 </div>
-                <div className="bg-card rounded-xl p-4 border border-border/50">
-                  <p className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-wider mb-1">Standard Box Weight</p>
+                <div className="bg-surface rounded-xl p-4 border border-border">
+                  <p className="text-[10px] font-bold text-textSecondary uppercase tracking-wider mb-1">Standard Box Weight</p>
                   <p className="font-bold text-textPrimary text-sm flex items-center gap-1.5">
-                    {selectedProduct.box_weight_kg ? `${selectedProduct.box_weight_kg} KG` : "—"}
+                    {selectedProduct.unit_type === "box" && selectedProduct.box_weight_kg ? `${selectedProduct.box_weight_kg} KG` : "—"}
                   </p>
                 </div>
               </div>
 
-              {/* Market Intelligence */}
+              {/* Price Benchmarks */}
               <div>
-                <h3 className="text-xs font-black text-textPrimary uppercase tracking-widest mb-4 flex items-center gap-2">
-                  <Activity size={14} className="text-primary" /> Market Intelligence
+                <h3 className="text-xs font-black text-textPrimary uppercase tracking-widest mb-3 flex items-center gap-2">
+                  <Activity size={14} className="text-primary" /> Price Benchmark (INR / Kg)
                 </h3>
-                <div className="bg-card rounded-2xl p-5 text-white">
-                  <div className="flex justify-between items-center mb-6">
-                    <div>
-                      <p className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-widest mb-1">Recent Market Price</p>
-                      <p className="text-2xl font-black">₹ 350 / kg</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-widest mb-1">Trend</p>
-                      <span className="inline-flex items-center rounded px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-success/20 text-success">
-                        +5.2%
-                      </span>
-                    </div>
+                <div className="bg-surface rounded-2xl p-5 border border-border space-y-3">
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-textSecondary font-medium">Average Price / Kg</span>
+                    <span className="font-black text-primary text-lg">
+                      {Number(selectedProduct.avg_price_per_kg) > 0 ? formatINR(selectedProduct.avg_price_per_kg) : "Not set"}
+                    </span>
                   </div>
-                  
-                  <div className="space-y-3 pt-4 border-t border-border/50">
-                    <div className="flex justify-between items-center text-sm font-medium">
-                      <span className="text-textSecondary/50">Active Suppliers</span>
-                      <span className="font-bold">12 Vendors</span>
-                    </div>
-                    <div className="flex justify-between items-center text-sm font-medium">
-                      <span className="text-textSecondary/50">Inventory Status</span>
-                      <span className="font-bold text-success">In Stock</span>
-                    </div>
+                  <div className="flex justify-between items-center text-sm pt-2 border-t border-border/60">
+                    <span className="text-textSecondary font-medium">Min — Max Range</span>
+                    <span className="font-bold text-textPrimary">
+                      {Number(selectedProduct.min_price_per_kg) > 0 || Number(selectedProduct.max_price_per_kg) > 0
+                        ? `${formatINR(selectedProduct.min_price_per_kg || 0)} – ${formatINR(selectedProduct.max_price_per_kg || 0)}`
+                        : "Not set"}
+                    </span>
                   </div>
                 </div>
               </div>
-              
             </div>
-            
+
             {/* Actions */}
-            <div className="p-6 border-t border-border/50 bg-card grid grid-cols-2 gap-3">
-              <Button className="w-full font-bold h-12 rounded-xl bg-primary hover:bg-primaryHover text-white shadow-lg shadow-indigo-200 gap-2">
-                <Settings size={18} /> Configure
-              </Button>
-              <Button variant="outline" className="w-full font-bold h-12 rounded-xl border-border text-textPrimary hover:bg-card gap-2">
-                <Copy size={18} /> Duplicate
-              </Button>
-            </div>
+            {isEditable && (
+              <div className="p-6 border-t border-border bg-card grid grid-cols-2 gap-3">
+                <Button onClick={() => handleOpenEdit(selectedProduct)} className="w-full font-bold h-11 rounded-xl bg-primary hover:bg-primaryHover text-ctaText gap-2">
+                  <Settings size={16} /> Configure
+                </Button>
+                <Button variant="outline" onClick={() => handleOpenDuplicate(selectedProduct)} className="w-full font-bold h-11 rounded-xl border-border text-textPrimary hover:bg-hover gap-2">
+                  <Copy size={16} /> Duplicate
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Add Modal */}
-      
-      {/* Add Modal - Enterprise UI */}
+      {/* Add / Edit Product Modal */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="max-w-[1200px] w-full h-full sm:w-[95vw] sm:max-h-[90vh] sm:rounded-xl overflow-hidden flex flex-col p-0 bg-card">
-          <DialogHeader className="px-6 py-4 border-b border-border bg-card z-10 shadow-sm">
+        <DialogContent className="w-full sm:max-w-[1100px] h-[90vh] sm:h-auto sm:max-h-[90vh] sm:rounded-xl overflow-hidden flex flex-col p-0 bg-card border border-border">
+          <DialogHeader className="px-6 py-4 border-b border-border bg-card z-10 mb-0 shrink-0">
             <DialogTitle className="text-xl font-extrabold flex items-center gap-2 text-textPrimary">
               <Package size={20} className="text-primary" />
-              Register Product Species
+              {editingProductId ? "Edit Product Species" : "Register Product Species"}
             </DialogTitle>
           </DialogHeader>
 
-          <div className="flex-1 overflow-y-auto p-6 space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              
-              {/* Column 1: Classification */}
-              <div className="space-y-6">
-                <Card className="p-5 shadow-sm border-border bg-card">
-                  <h3 className="text-sm font-black text-textPrimary uppercase tracking-widest flex items-center gap-2 mb-5">
-                    <Tag size={16} className="text-primary" /> Basic Information
-                  </h3>
-                  <div className="space-y-4">
-                    <div className="flex gap-4">
-                      <div className="w-20 h-20 rounded-2xl border-2 border-dashed border-border bg-card flex flex-col items-center justify-center text-textSecondary/70 hover:bg-hover hover:border-border transition-colors cursor-pointer shrink-0">
-                        <ImageIcon size={24} className="mb-1" />
-                        <span className="text-[9px] font-bold uppercase">Upload</span>
-                      </div>
-                      <div className="flex-1 space-y-1.5">
-                        <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Fish Name (English) *</label>
-                        <Input disabled={!isEditable} className="h-10 bg-card border-border focus:border-primary" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Seer Fish" required />
-                      </div>
-                    </div>
-                    
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Tamil Name</label>
-                        <Input disabled={!isEditable} className="h-10 bg-card border-border focus:border-primary" value={tamilName} onChange={(e) => setTamilName(e.target.value)} placeholder="e.g. Vanjaram" />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Scientific Name</label>
-                        <Input disabled={!isEditable} className="h-10 bg-card border-border focus:border-primary" value={scientificName} onChange={(e) => setScientificName(e.target.value)} placeholder="e.g. Scomberomorus" />
-                      </div>
-                    </div>
+          <form noValidate onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Alias Names (Comma separated)</label>
-                      <Input disabled={!isEditable} className="h-10 bg-card border-border focus:border-primary" value={aliasNames} onChange={(e) => setAliasNames(e.target.value)} placeholder="e.g. King Mackerel, Surmai" />
-                    </div>
-                    
-                    <div className="grid grid-cols-2 gap-4">
+                {/* Column 1: Classification */}
+                <div className="space-y-6">
+                  <Card className="p-5 border-border bg-surface/60">
+                    <h3 className="text-sm font-black text-textPrimary uppercase tracking-widest flex items-center gap-2 mb-5">
+                      <Tag size={16} className="text-primary" /> Basic Information
+                    </h3>
+                    <div className="space-y-4">
                       <div className="space-y-1.5">
-                        <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Category</label>
-                        <select disabled={!isEditable} 
+                        <label htmlFor="product-name" className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Fish Name *</label>
+                        <Input id="product-name" disabled={!isEditable} className="h-10 bg-surface border-border focus:border-primary" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Seer Fish (Vanjaram)" required />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <label htmlFor="product-category" className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Category *</label>
+                          {isEditable && (
+                            <button
+                              type="button"
+                              onClick={() => setShowQuickCategory(v => !v)}
+                              className="text-[11px] font-bold text-primary hover:underline"
+                            >
+                              {showQuickCategory ? "Cancel" : "+ New Category"}
+                            </button>
+                          )}
+                        </div>
+                        <select
+                          id="product-category"
+                          disabled={!isEditable}
                           value={category} onChange={(e) => setCategory(e.target.value)}
-                          className="h-10 w-full rounded-lg border border-border bg-card px-3 text-sm text-textPrimary outline-none focus:border-primary transition-all font-semibold"
+                          className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-sm text-textPrimary outline-none focus:border-primary transition-all font-semibold"
                         >
-                          <option value="1">Sea Fish</option>
-                          <option value="2">Freshwater</option>
-                          <option value="3">Shellfish</option>
-                          <option value="4">Frozen</option>
+                          <option value="">{fishCategories.length === 0 ? "No categories found — create one" : "Select category..."}</option>
+                          {fishCategories.map(cat => (
+                            <option key={cat.id} value={String(cat.id)}>{cat.name} ({cat.category_type_display || cat.category_type})</option>
+                          ))}
                         </select>
                       </div>
+
+                      {showQuickCategory && (
+                        <div className="p-3 rounded-xl border border-primary/30 bg-card space-y-2.5">
+                          <p className="text-[10px] font-black text-primary uppercase tracking-wider">Quick Add Category</p>
+                          <Input
+                            placeholder="Category name (e.g. Sea Fish)"
+                            className="h-9 bg-surface border-border text-xs"
+                            value={newCategoryName}
+                            onChange={(e) => setNewCategoryName(e.target.value)}
+                          />
+                          <div className="flex gap-2">
+                            <select
+                              value={newCategoryType}
+                              onChange={(e) => setNewCategoryType(e.target.value)}
+                              className="h-9 flex-1 rounded-lg border border-border bg-surface px-2.5 text-xs text-textPrimary outline-none focus:border-primary"
+                            >
+                              <option value="saltwater">Saltwater</option>
+                              <option value="freshwater">Freshwater</option>
+                            </select>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={handleQuickCreateCategory}
+                              loading={creatingCategory}
+                              className="h-9 bg-primary text-ctaText text-xs font-bold px-3"
+                            >
+                              Add
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="space-y-1.5">
-                        <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Status</label>
-                        <select disabled={!isEditable} 
+                        <label htmlFor="product-status" className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Status</label>
+                        <select
+                          id="product-status"
+                          disabled={!isEditable}
                           value={status} onChange={(e) => setStatus(e.target.value)}
-                          className="h-10 w-full rounded-lg border border-border bg-card px-3 text-sm text-textPrimary outline-none focus:border-primary transition-all font-semibold"
+                          className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-sm text-textPrimary outline-none focus:border-primary transition-all font-semibold"
                         >
                           <option value="active">Active</option>
                           <option value="inactive">Inactive</option>
-                          <option value="draft">Draft</option>
                         </select>
                       </div>
-                    </div>
-                    
-                    {fishCatalog.some(f => f.name.toLowerCase() === name.trim().toLowerCase()) && name.trim() !== "" && (
-                      <div className="flex items-center gap-2 p-3 bg-warning/10 border border-warning/30 rounded-lg text-warning text-xs font-bold">
-                        <AlertTriangle size={14} /> Warning: Species name already exists.
-                      </div>
-                    )}
-                  </div>
-                </Card>
-              </div>
 
-              {/* Column 2: Trade & Market */}
-              <div className="space-y-6">
-                <Card className="p-5 shadow-sm border-border bg-card">
-                  <h3 className="text-sm font-black text-textPrimary uppercase tracking-widest flex items-center gap-2 mb-5">
-                    <Layers size={16} className="text-primary" /> Trade Configuration
-                  </h3>
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Trading Unit</label>
-                        <select disabled={!isEditable} 
-                          value={unitType} onChange={(e) => setUnitType(e.target.value)}
-                          className="h-10 w-full rounded-lg border border-border bg-card px-3 text-sm text-textPrimary outline-none focus:border-primary transition-all font-semibold"
-                        >
-                          <option value="kg">Weight (KG)</option>
-                          <option value="box">Box</option>
-                          <option value="piece">Piece</option>
-                          <option value="tray">Tray</option>
-                          <option value="packet">Packet</option>
-                        </select>
-                      </div>
-                      
-                      {unitType === "box" && (
-                        <div className="space-y-1.5">
-                          <label className="text-[10px] font-extrabold text-primary uppercase tracking-wider">Default Box Weight (KG) *</label>
-                          <Input disabled={!isEditable} type="number" step="0.1" className="h-10 bg-primary/10/50 border-indigo-200 focus:border-primary text-indigo-900 font-bold" value={boxWeight} onChange={(e) => setBoxWeight(Math.max(0, parseFloat(e.target.value) || 0))} required />
+                      {!editingProductId && fishCatalog.some(f => f.name?.toLowerCase() === name.trim().toLowerCase()) && name.trim() !== "" && (
+                        <div className="flex items-center gap-2 p-3 bg-warning/10 border border-warning/30 rounded-lg text-warning text-xs font-bold">
+                          <AlertTriangle size={14} /> Warning: Species name already exists.
                         </div>
                       )}
                     </div>
-                    
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Min. Purchase Qty</label>
-                        <Input disabled={!isEditable} type="number" className="h-10 bg-card border-border focus:border-primary" value={minPurchase} onChange={(e) => setMinPurchase(parseInt(e.target.value))} />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Spoilage Threshold (%)</label>
-                        <Input disabled={!isEditable} type="number" className="h-10 bg-card border-border focus:border-primary" value={spoilage} onChange={(e) => setSpoilage(parseInt(e.target.value))} />
-                      </div>
-                    </div>
-                    
-                    <div className="flex items-center justify-between p-3 bg-card rounded-lg border border-border/50">
-                      <div>
-                        <p className="text-xs font-bold text-textPrimary">Requires Cold Storage</p>
-                        <p className="text-[10px] font-semibold text-textSecondary">Must be kept below 4°C</p>
-                      </div>
-                      <label className="relative inline-flex items-center cursor-pointer">
-                        <input type="checkbox" className="sr-only peer" checked={coldStorage} onChange={(e) => setColdStorage(e.target.checked)} disabled={!isEditable} />
-                        <div className="w-9 h-5 bg-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-card after:border-border after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
-                      </label>
-                    </div>
-                  </div>
-                </Card>
+                  </Card>
+                </div>
 
-                <Card className="p-5 shadow-sm border-border bg-card">
-                  <h3 className="text-sm font-black text-textPrimary uppercase tracking-widest flex items-center gap-2 mb-5">
-                    <Activity size={16} className="text-primary" /> Market Settings
-                  </h3>
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between p-3 bg-card rounded-lg border border-border/50 mb-2">
-                      <div>
-                        <p className="text-xs font-bold text-textPrimary">Market Price Tracking</p>
-                        <p className="text-[10px] font-semibold text-textSecondary">Auto-update from mandis</p>
-                      </div>
-                      <label className="relative inline-flex items-center cursor-pointer">
-                        <input type="checkbox" className="sr-only peer" checked={marketTracking} onChange={(e) => setMarketTracking(e.target.checked)} disabled={!isEditable} />
-                        <div className="w-9 h-5 bg-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-card after:border-border after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
-                      </label>
-                    </div>
-                    
-                    {marketTracking && (
-                      <div className="space-y-4 animate-in fade-in slide-in-from-top-2">
+                {/* Column 2: Trade & Pricing */}
+                <div className="space-y-6">
+                  <Card className="p-5 border-border bg-surface/60">
+                    <h3 className="text-sm font-black text-textPrimary uppercase tracking-widest flex items-center gap-2 mb-5">
+                      <Layers size={16} className="text-primary" /> Trade Configuration
+                    </h3>
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-1.5">
-                          <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Tracked Cities</label>
-                          <Input disabled={!isEditable} className="h-10 bg-card border-border focus:border-primary" value={trackedCities} onChange={(e) => setTrackedCities(e.target.value)} />
+                          <label htmlFor="product-unit" className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Trading Unit *</label>
+                          <select
+                            id="product-unit"
+                            disabled={!isEditable}
+                            value={unitType} onChange={(e) => setUnitType(e.target.value)}
+                            className="h-10 w-full rounded-lg border border-border bg-surface px-3 text-sm text-textPrimary outline-none focus:border-primary transition-all font-semibold"
+                          >
+                            {UNIT_OPTIONS.map(u => (
+                              <option key={u.value} value={u.value}>{u.label}</option>
+                            ))}
+                          </select>
                         </div>
-                        <div className="grid grid-cols-2 gap-4">
+
+                        {unitType === "box" && (
                           <div className="space-y-1.5">
-                            <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Selling Margin (%)</label>
-                            <Input disabled={!isEditable} type="number" className="h-10 bg-card border-border focus:border-primary" value={margin} onChange={(e) => setMargin(parseInt(e.target.value))} />
+                            <label htmlFor="product-box-weight" className="text-[10px] font-extrabold text-primary uppercase tracking-wider">Box Weight (KG) *</label>
+                            <Input id="product-box-weight" disabled={!isEditable} type="number" step="0.01" min="0.01" className="h-10 bg-surface border-border focus:border-primary text-textPrimary font-bold" value={boxWeight} onChange={(e) => setBoxWeight(e.target.value)} required />
                           </div>
-                          <div className="space-y-1.5">
-                            <label className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Low Price Alert (₹)</label>
-                            <Input disabled={!isEditable} type="number" className="h-10 bg-card border-border focus:border-primary" value={lowPriceAlert} onChange={(e) => setLowPriceAlert(parseInt(e.target.value))} />
-                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </Card>
+
+                  <Card className="p-5 border-border bg-surface/60">
+                    <h3 className="text-sm font-black text-textPrimary uppercase tracking-widest flex items-center gap-2 mb-5">
+                      <Activity size={16} className="text-primary" /> Historical Price Guide (INR/Kg)
+                    </h3>
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="space-y-1.5">
+                        <label htmlFor="product-min-price" className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Min ₹/Kg</label>
+                        <Input id="product-min-price" disabled={!isEditable} type="number" step="0.01" min="0" placeholder="0.00" className="h-10 bg-surface border-border focus:border-primary" value={minPrice} onChange={(e) => setMinPrice(e.target.value)} />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label htmlFor="product-avg-price" className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Avg ₹/Kg</label>
+                        <Input id="product-avg-price" disabled={!isEditable} type="number" step="0.01" min="0" placeholder="0.00" className="h-10 bg-surface border-border focus:border-primary" value={avgPrice} onChange={(e) => setAvgPrice(e.target.value)} />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label htmlFor="product-max-price" className="text-[10px] font-extrabold text-textSecondary uppercase tracking-wider">Max ₹/Kg</label>
+                        <Input id="product-max-price" disabled={!isEditable} type="number" step="0.01" min="0" placeholder="0.00" className="h-10 bg-surface border-border focus:border-primary" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} />
+                      </div>
+                    </div>
+                  </Card>
+                </div>
+
+                {/* Column 3: Live Preview Panel */}
+                <div className="space-y-6">
+                  <div className="sticky top-0 bg-[#0B1725] border border-border rounded-2xl p-6 text-textPrimary shadow-xl">
+                    <h3 className="text-xs font-black text-textSecondary uppercase tracking-widest flex items-center gap-2 mb-6">
+                      <Eye size={14} className="text-primary" /> Live Preview
+                    </h3>
+
+                    <div className="flex items-center gap-4 mb-6">
+                      <div className="w-14 h-14 rounded-xl bg-surface flex items-center justify-center shrink-0 border border-border">
+                        <Package size={22} className="text-primary" />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="text-xl font-black text-textPrimary leading-tight truncate">{name || "Fish Name"}</h2>
+                        <p className="text-xs font-bold text-textSecondary uppercase tracking-wider mt-0.5">
+                          {fishCategories.find(c => String(c.id) === String(category))?.name || "Select Category"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      <div className="bg-card/80 rounded-xl p-4 border border-border space-y-2.5">
+                        <div className="flex justify-between items-center">
+                          <span className="text-[10px] font-bold text-textSecondary uppercase tracking-wider">Status</span>
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider ${status === 'active' ? 'text-success' : 'text-textSecondary'}`}>
+                            <div className={`w-1.5 h-1.5 rounded-full ${status === 'active' ? 'bg-success' : 'bg-textSecondary'}`}></div> {status}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-[10px] font-bold text-textSecondary uppercase tracking-wider">Trading Unit</span>
+                          <span className="text-xs font-black text-textPrimary capitalize">{unitType} {unitType === 'box' && `(${boxWeight || 0} KG)`}</span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-[10px] font-bold text-textSecondary uppercase tracking-wider">Avg Price / Kg</span>
+                          <span className="text-xs font-black text-primary">{Number(avgPrice) > 0 ? formatINR(avgPrice) : "—"}</span>
                         </div>
                       </div>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
+            <DialogFooter className="mt-0 px-6 py-4 border-t border-border bg-surface/60 shrink-0">
+              <div className="flex w-full justify-between items-center">
+                <Button type="button" variant="ghost" onClick={() => setModalOpen(false)} className="text-textSecondary hover:text-textPrimary font-bold">
+                  {isEditable ? "Cancel" : "Close"}
+                </Button>
+                {isEditable && (
+                  <div className="flex gap-3">
+                    {!editingProductId && (
+                      <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => submitProduct(false)} className="font-bold border-border text-textPrimary hover:bg-hover">
+                        Save Inactive
+                      </Button>
                     )}
+                    <Button type="submit" loading={isSubmitting} className="font-bold bg-primary hover:bg-primaryHover text-ctaText px-8">
+                      {editingProductId ? "Save Changes" : "Register Species"}
+                    </Button>
                   </div>
-                </Card>
+                )}
               </div>
-
-              {/* Column 3: Live Preview Panel */}
-              <div className="space-y-6">
-                <div className="sticky top-0 bg-card rounded-2xl p-6 text-white shadow-xl">
-                  <h3 className="text-xs font-black text-textSecondary/70 uppercase tracking-widest flex items-center gap-2 mb-6">
-                    <Eye size={14} className="text-primary" /> Live Preview
-                  </h3>
-                  
-                  <div className="flex items-center gap-4 mb-6">
-                    <div className="w-16 h-16 rounded-xl bg-elevated flex items-center justify-center shrink-0 border border-border">
-                      <ImageIcon size={24} className="text-textSecondary" />
-                    </div>
-                    <div>
-                      <h2 className="text-2xl font-black text-white leading-tight">{name || "Fish Name"}</h2>
-                      <p className="text-xs font-bold text-textSecondary/70 uppercase tracking-wider">{tamilName || "Tamil Name"}</p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-4">
-                    <div className="bg-elevated/50 rounded-xl p-4 border border-border/50">
-                      <div className="flex justify-between items-center mb-3">
-                        <span className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-wider">Category</span>
-                        <span className="text-xs font-black text-primary uppercase">{category === "1" ? "Sea Fish" : category === "2" ? "Freshwater" : category === "3" ? "Shellfish" : "Frozen"}</span>
-                      </div>
-                      <div className="flex justify-between items-center mb-3">
-                        <span className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-wider">Status</span>
-                        <span className={`inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider ${status === 'active' ? 'text-success' : 'text-warning'}`}>
-                          <div className={`w-1.5 h-1.5 rounded-full ${status === 'active' ? 'bg-success' : 'bg-warning'}`}></div> {status}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-wider">Trading Unit</span>
-                        <span className="text-xs font-black text-white capitalize">{unitType} {unitType === 'box' && `(${boxWeight} KG)`}</span>
-                      </div>
-                    </div>
-                    
-                    <div className="bg-elevated/50 rounded-xl p-4 border border-border/50 space-y-3">
-                      <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-wider">Cold Storage</span>
-                        <span className={`text-xs font-black uppercase ${coldStorage ? 'text-blue-400' : 'text-textSecondary'}`}>{coldStorage ? 'Required' : 'No'}</span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-bold text-textSecondary/70 uppercase tracking-wider">Market Tracking</span>
-                        <span className={`text-xs font-black uppercase ${marketTracking ? 'text-success' : 'text-textSecondary'}`}>{marketTracking ? 'Active' : 'Off'}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              
-            </div>
-          </div>
-
-          <DialogFooter className="px-6 py-4 border-t border-border bg-card">
-            <div className="flex w-full justify-between items-center">
-              <Button type="button" variant="ghost" onClick={() => setModalOpen(false)} className="text-textSecondary hover:text-textPrimary font-bold">
-                {isEditable ? "Cancel" : "Close"}
-              </Button>
-              {isEditable && (
-                <div className="flex gap-3">
-                  <Button variant="outline" className="font-bold border-border text-textPrimary hover:bg-card">
-                    Save Draft
-                  </Button>
-                  <Button onClick={handleSubmit} loading={isSubmitting} className="font-bold bg-primary hover:bg-primaryHover text-white shadow-lg shadow-indigo-200 px-8">
-                    Register Species
-                  </Button>
-                </div>
-              )}
-            </div>
-          </DialogFooter>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 

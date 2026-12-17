@@ -15,11 +15,17 @@ from django.utils import timezone
 
 from ..utils import (
     get_client_ip,
+    get_subscription_for_user,
     user_role_flags,
     normalize_tenant_role,
     validate_password_strength,
     get_tokens_for_user,
     get_user_role,
+)
+from saas_platform.permissions.registry import (
+    LEGACY_TENANT_ROLE_MAP,
+    STANDARD_TENANT_ROLES,
+    can_assign_tenant_role,
 )
 from ..models_audit import AuditLog
 from ..models import PhoneOTPChallenge
@@ -354,12 +360,12 @@ class UserRegistrationView(APIView):
 
 
 class UserProfileView(APIView):
-    """Get current user profile"""
+    """Get or update current user profile"""
     permission_classes = [permissions.IsAuthenticated]
 
-    def get(self, request):
-        user = request.user
-        return Response({
+    @staticmethod
+    def _build_profile_payload(user):
+        return {
             'id': user.id,
             'username': user.username,
             'first_name': user.first_name,
@@ -369,14 +375,16 @@ class UserProfileView(APIView):
             'phone_number': user.phone,
             'schema_name': user.company.slug if user.company else user.schema_name,
             'company_name': user.company.name if user.company else None,
-            'role': user.role,
+            'role': get_user_role(user),
             'role_display': user.get_role_display() if hasattr(user, 'get_role_display') else user.role,
             **user_role_flags(user),
             'is_active': user.is_active,
             'is_suspended': user.is_suspended,
             'two_factor_enabled': user.two_factor_enabled,
             'date_joined': user.date_joined,
-            
+            'last_login': user.last_login,
+            'last_login_ip': user.last_login_ip,
+            'has_usable_password': user.has_usable_password(),
             # Extended Profile Fields
             'department': user.department,
             'employee_id': user.employee_id,
@@ -387,12 +395,18 @@ class UserProfileView(APIView):
             'address': user.address,
             'emergency_contact': user.emergency_contact,
             'photo_url': user.photo.url if user.photo else None,
-            
             # Preferences & Permissions
             'work_preferences': user.work_preferences_json,
             'notification_settings': user.notification_settings_json,
             'granular_permissions': user.granular_permissions,
-        })
+        }
+
+    def get(self, request):
+        return Response(self._build_profile_payload(request.user))
+
+    def patch(self, request):
+        """Partially update user profile"""
+        return self.put(request)
 
     def put(self, request):
         """Update user profile"""
@@ -401,7 +415,12 @@ class UserProfileView(APIView):
         first_name = request.data.get('first_name', user.first_name)
         last_name = request.data.get('last_name', user.last_name)
         email = request.data.get('email', user.email)
-        phone = request.data.get('phone', user.phone) or request.data.get('phone_number', user.phone)
+        if 'phone' in request.data:
+            phone = request.data.get('phone') or ''
+        elif 'phone_number' in request.data:
+            phone = request.data.get('phone_number') or ''
+        else:
+            phone = user.phone
 
         # Validate email format using Django's built-in validator
         if email:
@@ -431,8 +450,8 @@ class UserProfileView(APIView):
         user.first_name = first_name
         user.last_name = last_name
         user.email = email
-        user.phone = phone
-        
+        user.phone = phone or None
+
         # Extended Fields
         if 'department' in request.data: user.department = request.data['department']
         if 'employee_id' in request.data: user.employee_id = request.data['employee_id']
@@ -446,8 +465,8 @@ class UserProfileView(APIView):
         if 'notification_settings' in request.data: user.notification_settings_json = request.data['notification_settings']
 
         update_fields = [
-            'first_name', 'last_name', 'email', 'phone', 
-            'department', 'employee_id', 'staff_id', 'timezone', 
+            'first_name', 'last_name', 'email', 'phone',
+            'department', 'employee_id', 'staff_id', 'timezone',
             'language', 'theme', 'address', 'emergency_contact',
             'work_preferences_json', 'notification_settings_json'
         ]
@@ -455,18 +474,7 @@ class UserProfileView(APIView):
 
         return Response({
             'message': 'Profile updated successfully',
-            'user': {
-                'id': user.id,
-                'username': user.username,
-                'first_name': user.first_name,
-                'last_name': user.last_name,
-                'email': user.email,
-                'phone': user.phone,
-                'department': user.department,
-                'timezone': user.timezone,
-                'language': user.language,
-                'theme': user.theme,
-            }
+            'user': self._build_profile_payload(user),
         })
 
 
@@ -480,7 +488,7 @@ class UserListView(APIView):
         if user.is_superuser:
             queryset = User.objects.all()
         elif user.is_platform_user:
-            queryset = User.objects.filter(role__in=['platform_operator', 'platform_support'])
+            queryset = User.objects.filter(is_platform_user=True)
         elif user.is_tenant_admin:
             queryset = User.objects.filter(company=user.company)
         else:
@@ -491,7 +499,7 @@ class UserListView(APIView):
 
         users = queryset.order_by('id').values(
             'id', 'username', 'email', 'phone',
-            'is_active', 'date_joined', 'role',
+            'is_active', 'date_joined', 'role', 'permission_groups', 'scope_type',
             'company__name'
         )
         payload = []
@@ -504,7 +512,7 @@ class UserListView(APIView):
 
 class TenantUserManagementView(APIView):
     """
-    Manage users within a tenant (Tenant Admin only)
+    Manage users within a tenant (Organization Owner / Organization Admin only)
     """
     permission_classes = [permissions.IsAuthenticated]
 
@@ -512,36 +520,64 @@ class TenantUserManagementView(APIView):
         """List users in the same tenant"""
         user = request.user
 
-        if not user.is_tenant_admin:
+        if not user.is_tenant_admin or not user.company_id:
             return Response(
-                {'error': 'Only Tenant Admins can list users'},
+                {'error': 'Only Organization Owners or Organization Admins can list users'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        users = User.objects.filter(company=request.user.company).values(
-            'id', 'username', 'email', 'phone', 'role',
-            'is_active', 'date_joined', 'last_login',
-            'granular_permissions', 'company__name'
+        users = (
+            User.objects.filter(company=request.user.company)
+            .select_related('company')
+            .prefetch_related('assigned_branches')
+            .order_by('id')
         )
         payload = []
         for entry in users:
-            row = dict(entry)
-            row['company_name'] = row.pop('company__name', None)
-            payload.append(row)
+            payload.append({
+                'id': entry.id,
+                'username': entry.username,
+                'first_name': entry.first_name,
+                'last_name': entry.last_name,
+                'email': entry.email,
+                'phone': entry.phone,
+                'role': entry.role,
+                'legacy_role': entry.legacy_role,
+                'permission_groups': entry.permission_groups or [],
+                'scope_type': entry.scope_type,
+                'assigned_branch_ids': list(entry.assigned_branches.values_list('id', flat=True)),
+                'is_owner': entry.role == 'owner' or getattr(request.user.company, 'admin_id', None) == entry.id,
+                'department': entry.department,
+                'staff_id': entry.staff_id,
+                'is_active': entry.is_active,
+                'is_suspended': entry.is_suspended,
+                'two_factor_enabled': entry.two_factor_enabled,
+                'date_joined': entry.date_joined,
+                'last_login': entry.last_login,
+                'granular_permissions': entry.granular_permissions,
+                'company_name': entry.company.name if entry.company else None,
+            })
         return Response(payload)
 
     def post(self, request):
-        """Create a new user within the tenant"""
-        if not request.user.is_tenant_admin:
+        """Create a new user within the tenant (enforces seat limits, role hierarchy, anti-escalation)."""
+        if not request.user.is_tenant_admin or not request.user.company_id:
             return Response(
-                {'error': 'Only Tenant Admins can create users'},
+                {'error': 'Only Organization Owners or Organization Admins can create users'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        username = request.data.get('username')
-        email = request.data.get('email')
+        username = (request.data.get('username') or '').strip()
+        email = (request.data.get('email') or '').strip().lower()
         phone = request.data.get('phone', '')
-        role = normalize_tenant_role(request.data.get('role'), default='trader')
+        raw_role = (request.data.get('role') or 'staff').strip()
+        role = normalize_tenant_role(raw_role, default='')
+        permission_groups = request.data.get('permission_groups')
+        if permission_groups is None:
+            permission_groups = list(LEGACY_TENANT_ROLE_MAP[raw_role][1]) if raw_role in LEGACY_TENANT_ROLE_MAP else []
+        scope_type = (request.data.get('scope_type') or '').strip()
+        assigned_branch_ids = request.data.get('assigned_branch_ids') or []
+        granular_permissions = request.data.get('granular_permissions', {}) or {}
         password = request.data.get('password', None)
 
         if not username or not email:
@@ -550,54 +586,82 @@ class TenantUserManagementView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        from saas_platform.companies.models import Company
-        try:
-            company = Company.objects.get(slug=request.user.company.slug if request.user.company else None)
-            if not company.can_add_user(max_users=3):
-                return Response(
-                    {'error': 'User limit reached. Maximum 3 users allowed per company.'},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-        except Company.DoesNotExist:
-            pass
-
-        valid_roles = [
-            'tenant_admin', 'branch_manager', 'finance_manager', 'accountant',
-            'purchase_manager', 'auction_manager', 'inventory_manager',
-            'supervisor', 'sales_staff', 'trader', 'store', 'staff', 'viewer'
-        ]
-        if role not in valid_roles:
+        if not role or role not in STANDARD_TENANT_ROLES:
             return Response(
-                {'error': f'Invalid role. Must be one of: {", ".join(valid_roles)}'},
+                {'error': f'Invalid role. Must be one of: {", ".join(sorted(STANDARD_TENANT_ROLES.keys()))}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        allowed, err = can_assign_tenant_role(
+            request.user,
+            role,
+            target_groups=permission_groups,
+            target_permissions=granular_permissions,
+        )
+        if not allowed:
+            return Response({'error': err}, status=status.HTTP_403_FORBIDDEN)
+
+        company = request.user.company
+        sub = get_subscription_for_user(request.user)
+        max_users = sub.tier.max_users if sub and sub.tier else 3
+        if max_users and not company.can_add_user(max_users=max_users):
+            return Response(
+                {'error': f'User limit reached. Maximum {max_users} users allowed per company.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
         if User.objects.filter(email__iexact=email).exists():
-            return Response(
-                {'error': 'Email already exists'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({'error': 'Email already exists'}, status=status.HTTP_400_BAD_REQUEST)
 
         if User.objects.filter(username=username).exists():
-            return Response(
-                {'error': 'Username already exists'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({'error': 'Username already exists'}, status=status.HTTP_400_BAD_REQUEST)
 
+        if not scope_type:
+            scope_type = STANDARD_TENANT_ROLES[role]['default_scope']
+        if scope_type not in {'organization', 'branch'}:
+            return Response({'error': "scope_type must be 'organization' or 'branch'."}, status=status.HTTP_400_BAD_REQUEST)
+
+        from tenant_apps.organization.models import Branch
+        branches = list(Branch.objects.filter(company=company, id__in=assigned_branch_ids))
+        if len(branches) != len(set(assigned_branch_ids)):
+            return Response({'error': 'Selected branches must belong to your company.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        generated_temp = False
         if not password:
             import secrets
             import string
-            alphabet = string.ascii_letters + string.digits
-            password = ''.join(secrets.choice(alphabet) for i in range(10))
+            alphabet = string.ascii_letters + string.digits + '!@#%'
+            password = ''.join(secrets.choice(alphabet) for _ in range(14))
+            generated_temp = True
+        else:
+            valid_pw, pw_err = validate_password_strength(password)
+            if not valid_pw:
+                return Response({'error': pw_err}, status=status.HTTP_400_BAD_REQUEST)
 
         new_user = User.objects.create_user(
             username=username,
             email=email,
             password=password,
+            first_name=request.data.get('first_name', ''),
+            last_name=request.data.get('last_name', ''),
             phone=phone,
-            company=request.user.company,
+            department=request.data.get('department', ''),
+            company=company,
             role=role,
-            granular_permissions=request.data.get('granular_permissions', {})
+            permission_groups=permission_groups,
+            scope_type=scope_type,
+            granular_permissions=granular_permissions,
+        )
+        if branches:
+            new_user.assigned_branches.set(branches)
+
+        AuditLog.log_create(
+            user=request.user,
+            model_name='User',
+            object_id=new_user.id,
+            object_repr=f"{new_user.username} ({new_user.role})",
+            tenant=company,
+            ip_address=get_client_ip(request),
         )
 
         return Response({
@@ -605,87 +669,182 @@ class TenantUserManagementView(APIView):
             'user': {
                 'id': new_user.id,
                 'username': new_user.username,
+                'first_name': new_user.first_name,
+                'last_name': new_user.last_name,
                 'email': new_user.email,
                 'role': new_user.role,
+                'permission_groups': new_user.permission_groups,
+                'scope_type': new_user.scope_type,
+                'assigned_branch_ids': [b.id for b in branches],
             },
-            'temp_password': password if not request.data.get('password') else None,
+            'temp_password': password if generated_temp else None,
         }, status=status.HTTP_201_CREATED)
 
     def put(self, request):
-        """Update user (disable, reset password, change role)"""
-        if not request.user.is_tenant_admin:
+        """Update user with owner protection, anti-escalation, session revocation, and audit logging."""
+        if not request.user.is_tenant_admin or not request.user.company_id:
             return Response(
-                {'error': 'Only Tenant Admins can update users'},
+                {'error': 'Only Organization Owners or Organization Admins can update users'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
         user_id = request.data.get('user_id')
-
         if not user_id:
-            return Response(
-                {'error': 'user_id is required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({'error': 'user_id is required'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             user_to_update = User.objects.get(id=user_id)
         except User.DoesNotExist:
-            return Response(
-                {'error': 'User not found'},
-                status=status.HTTP_404_NOT_FOUND
-            )
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
-        if (user_to_update.company_id if user_to_update.company else None) != (request.user.company_id if request.user.company else None):
+        if user_to_update.company_id != request.user.company_id:
+            return Response({'error': 'Cannot modify users from other tenants'}, status=status.HTTP_403_FORBIDDEN)
+
+        if user_to_update.id == request.user.id:
+            return Response({'error': 'Cannot modify your own account here'}, status=status.HTTP_400_BAD_REQUEST)
+
+        is_target_owner = user_to_update.role == 'owner' or getattr(request.user.company, 'admin_id', None) == user_to_update.id
+        if is_target_owner and request.user.role != 'owner':
             return Response(
-                {'error': 'Cannot modify users from other tenants'},
+                {'error': 'Only the Organization Owner can modify an owner account.'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        if user_to_update.id == request.user.id:
-            return Response(
-                {'error': 'Cannot modify your own account here'},
-                status=status.HTTP_400_BAD_REQUEST
+        # Last-owner protection against deactivation/suspension/demotion
+        if is_target_owner:
+            active_owners_count = User.objects.filter(
+                company=request.user.company, role='owner', is_active=True, is_suspended=False
+            ).count()
+            deactivating = (
+                ('is_active' in request.data and not bool(request.data['is_active']))
+                or ('is_suspended' in request.data and bool(request.data['is_suspended']))
             )
-
-        if 'is_active' in request.data:
-            user_to_update.is_active = request.data['is_active']
-
-        if 'role' in request.data:
-            new_role = normalize_tenant_role(request.data['role'], default='')
-            valid_roles = [
-                'tenant_admin', 'branch_manager', 'finance_manager', 'accountant',
-                'purchase_manager', 'auction_manager', 'inventory_manager',
-                'supervisor', 'sales_staff', 'trader', 'store', 'staff', 'viewer'
-            ]
-            if new_role not in valid_roles:
+            demoting = ('role' in request.data and normalize_tenant_role(request.data['role'], default='') != 'owner')
+            if active_owners_count <= 1 and (deactivating or demoting):
                 return Response(
-                    {'error': f'Invalid role. Must be one of: {", ".join(valid_roles)}'},
+                    {'error': 'Cannot remove, suspend, or demote the last active Organization Owner. Transfer ownership first.'},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            user_to_update.role = new_role
 
-        if 'granular_permissions' in request.data:
-            user_to_update.granular_permissions = request.data['granular_permissions']
+        sensitive_changed = False
+        changes = {}
+
+        if 'is_active' in request.data:
+            new_active = bool(request.data['is_active'])
+            if new_active != user_to_update.is_active:
+                sensitive_changed = True
+                changes['is_active'] = new_active
+            user_to_update.is_active = new_active
+
+        if 'is_suspended' in request.data:
+            new_suspended = bool(request.data['is_suspended'])
+            if new_suspended != user_to_update.is_suspended:
+                sensitive_changed = True
+                changes['is_suspended'] = new_suspended
+            user_to_update.is_suspended = new_suspended
+
+        target_role = user_to_update.role
+        if 'role' in request.data:
+            new_role = normalize_tenant_role(request.data['role'], default='')
+            if not new_role or new_role not in STANDARD_TENANT_ROLES:
+                return Response(
+                    {'error': f'Invalid role. Must be one of: {", ".join(sorted(STANDARD_TENANT_ROLES.keys()))}'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            target_role = new_role
+
+        target_groups = request.data.get('permission_groups', user_to_update.permission_groups)
+        target_perms = request.data.get('granular_permissions', user_to_update.granular_permissions)
+
+        if any(k in request.data for k in ('role', 'permission_groups', 'granular_permissions')):
+            allowed, err = can_assign_tenant_role(
+                request.user,
+                target_role,
+                target_groups=target_groups,
+                target_permissions=target_perms,
+            )
+            if not allowed:
+                return Response({'error': err}, status=status.HTTP_403_FORBIDDEN)
+
+        if 'role' in request.data and target_role != user_to_update.role:
+            sensitive_changed = True
+            changes['role'] = {'from': user_to_update.role, 'to': target_role}
+            user_to_update.role = target_role
+
+        if 'permission_groups' in request.data and list(target_groups or []) != list(user_to_update.permission_groups or []):
+            sensitive_changed = True
+            changes['permission_groups'] = target_groups
+            user_to_update.permission_groups = list(target_groups or [])
+
+        if 'granular_permissions' in request.data and target_perms != user_to_update.granular_permissions:
+            sensitive_changed = True
+            changes['granular_permissions'] = 'updated'
+            user_to_update.granular_permissions = target_perms or {}
+
+        if 'scope_type' in request.data:
+            new_scope = request.data['scope_type']
+            if new_scope not in {'organization', 'branch'}:
+                return Response({'error': "scope_type must be 'organization' or 'branch'."}, status=status.HTTP_400_BAD_REQUEST)
+            if new_scope != user_to_update.scope_type:
+                sensitive_changed = True
+                changes['scope_type'] = new_scope
+            user_to_update.scope_type = new_scope
 
         if request.data.get('reset_password'):
             import secrets
             import string
-            alphabet = string.ascii_letters + string.digits
-            new_password = ''.join(secrets.choice(alphabet) for i in range(10))
+            alphabet = string.ascii_letters + string.digits + '!@#%'
+            new_password = ''.join(secrets.choice(alphabet) for _ in range(14))
             user_to_update.set_password(new_password)
             user_to_update.save()
+            user_to_update.revoke_sessions()
+            AuditLog.log_update(
+                user=request.user,
+                model_name='User',
+                object_id=user_to_update.id,
+                object_repr=f"Password reset for {user_to_update.username}",
+                changes={'action': 'password_reset'},
+                tenant=request.user.company,
+                ip_address=get_client_ip(request),
+            )
             return Response({
                 'message': 'Password reset successfully',
                 'temp_password': new_password,
             })
 
-        if 'is_suspended' in request.data:
-            user_to_update.is_suspended = request.data['is_suspended']
+        if 'first_name' in request.data:
+            user_to_update.first_name = request.data['first_name']
+        if 'last_name' in request.data:
+            user_to_update.last_name = request.data['last_name']
+        if 'phone' in request.data:
+            user_to_update.phone = request.data['phone'] or ''
+        if 'department' in request.data:
+            user_to_update.department = request.data['department']
 
-        if 'granular_permissions' in request.data:
-            user_to_update.granular_permissions = request.data['granular_permissions']
+        if 'assigned_branch_ids' in request.data:
+            from tenant_apps.organization.models import Branch
+            b_ids = request.data.get('assigned_branch_ids') or []
+            branches = list(Branch.objects.filter(company=request.user.company, id__in=b_ids))
+            if len(branches) != len(set(b_ids)):
+                return Response({'error': 'Selected branches must belong to your company.'}, status=status.HTTP_400_BAD_REQUEST)
+            user_to_update.assigned_branches.set(branches)
+            sensitive_changed = True
+            changes['assigned_branch_ids'] = [b.id for b in branches]
 
         user_to_update.save()
+
+        if sensitive_changed:
+            user_to_update.revoke_sessions()
+
+        AuditLog.log_update(
+            user=request.user,
+            model_name='User',
+            object_id=user_to_update.id,
+            object_repr=f"{user_to_update.username} ({user_to_update.role})",
+            changes=changes or {'profile': 'updated'},
+            tenant=request.user.company,
+            ip_address=get_client_ip(request),
+        )
 
         return Response({
             'message': 'User updated successfully',
@@ -694,51 +853,55 @@ class TenantUserManagementView(APIView):
                 'username': user_to_update.username,
                 'email': user_to_update.email,
                 'role': user_to_update.role,
+                'permission_groups': user_to_update.permission_groups,
+                'scope_type': user_to_update.scope_type,
+                'assigned_branch_ids': list(user_to_update.assigned_branches.values_list('id', flat=True)),
                 'is_active': user_to_update.is_active,
+                'is_suspended': user_to_update.is_suspended,
             }
         })
 
     def delete(self, request):
-        """Delete a user"""
-        if not request.user.is_tenant_admin:
+        """Delete a non-owner user within the same tenant."""
+        if not request.user.is_tenant_admin or not request.user.company_id:
             return Response(
-                {'error': 'Only Tenant Admins can delete users'},
+                {'error': 'Only Organization Owners or Organization Admins can delete users'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
         user_id = request.data.get('user_id')
-
         if not user_id:
-            return Response(
-                {'error': 'user_id is required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({'error': 'user_id is required'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             user_to_delete = User.objects.get(id=user_id)
         except User.DoesNotExist:
-            return Response(
-                {'error': 'User not found'},
-                status=status.HTTP_404_NOT_FOUND
-            )
+            return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
         if user_to_delete.id == request.user.id:
-            return Response(
-                {'error': 'Cannot delete your own account'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({'error': 'Cannot delete your own account'}, status=status.HTTP_400_BAD_REQUEST)
 
-        if (user_to_delete.company_id if user_to_delete.company else None) != (request.user.company_id if request.user.company else None):
+        if user_to_delete.company_id != request.user.company_id:
+            return Response({'error': 'Cannot delete users from other tenants'}, status=status.HTTP_403_FORBIDDEN)
+
+        if user_to_delete.role == 'owner' or getattr(request.user.company, 'admin_id', None) == user_to_delete.id:
             return Response(
-                {'error': 'Cannot delete users from other tenants'},
+                {'error': 'Cannot delete the Organization Owner. Transfer ownership first.'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
+        user_to_delete.revoke_sessions()
+        AuditLog.log_delete(
+            user=request.user,
+            model_name='User',
+            object_id=user_to_delete.id,
+            object_repr=f"Deleted {user_to_delete.username}",
+            tenant=request.user.company,
+            ip_address=get_client_ip(request),
+        )
         user_to_delete.delete()
 
-        return Response({
-            'message': 'User deleted successfully'
-        }, status=status.HTTP_200_OK)
+        return Response({'message': 'User deleted successfully'}, status=status.HTTP_200_OK)
 
 
 class ChangePasswordView(APIView):

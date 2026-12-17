@@ -7,7 +7,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
 from django_filters.rest_framework import DjangoFilterBackend
-from django.db.models import Count, Prefetch
+from django.db.models import Count, Prefetch, Q, Sum, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.db import transaction
 from decimal import Decimal, InvalidOperation
@@ -16,17 +17,19 @@ from .models.fish_category import FishCategory
 from .models.fish import Fish
 from .models.supplier import Supplier
 from .models.buyer import Buyer
-from .models.purchase_batch import PurchaseBatch
+from .models.purchase_batch import PurchaseBatch, PurchaseBatchHistory
 from .models.sale import Sale
 from .models.payment import Payment
+from .models.payment_audit import PaymentAuditLog
 from .models.inventory import Inventory
 from .models.market_price import MarketFishPrice
 from .models.stock_movement import StockMovement
 from .models.whatsapp import WhatsAppConfig, WhatsAppMessageLog
 from .serializers import (
     FishCategorySerializer, FishSerializer, FishListSerializer,
-    SupplierSerializer, BuyerSerializer, PurchaseBatchSerializer,
-    SaleSerializer, PaymentSerializer, InventorySerializer,
+    SupplierSerializer, BuyerSerializer,
+    PurchaseBatchSerializer, PurchaseBatchListSerializer,
+    SaleSerializer, PaymentSerializer, PaymentListSerializer, InventorySerializer,
     MarketFishPriceSerializer, StockMovementSerializer,
     WhatsAppConfigSerializer, WhatsAppMessageLogSerializer
 )
@@ -48,63 +51,102 @@ from datetime import timedelta, datetime
 import re
 
 
-def _get_create_scope(request):
+def _resolve_validated_branch(request, serializer, company):
+    """Validate optional branch against company & user branch scope, defaulting for branch-scoped staff."""
+    from saas_platform.permissions.registry import get_user_branch_ids, is_user_branch_scoped
+
+    user = getattr(request, 'user', None)
+    branch = serializer.validated_data.get('branch')
+    if branch is not None:
+        if company is not None and branch.company_id != company.id:
+            raise PermissionDenied("Branch does not belong to your organization.")
+        if user and is_user_branch_scoped(user):
+            allowed_ids = get_user_branch_ids(user)
+            if branch.id not in allowed_ids:
+                raise PermissionDenied("You are not authorized to access or create records in this branch.")
+        return {'branch': branch}
+
+    if user and is_user_branch_scoped(user):
+        allowed_ids = sorted(get_user_branch_ids(user))
+        if allowed_ids:
+            return {'branch_id': allowed_ids[0]}
+    return {}
+
+
+def _get_create_scope(request, serializer=None):
     """
-    Set company, tenant (deprecated), and created_by/updated_by pointers while creating records.
+    Set company, branch (when branch-scoped), tenant (deprecated), and created_by/updated_by pointers.
     """
     user = getattr(request, 'user', None)
     if is_impersonating(request):
         company = get_impersonated_tenant(request)
-        return {
+        scope = {
             'company': company,
             'tenant': company.admin if company else None,
             'created_by': user,
             'updated_by': user,
         }
-    return {
-        'company': _user_company(user) if user else None,
-        'tenant': user,
-        'created_by': user,
-        'updated_by': user,
-    }
+    else:
+        company = _user_company(user) if user else None
+        scope = {
+            'company': company,
+            'tenant': user,
+            'created_by': user,
+            'updated_by': user,
+        }
+    if serializer is not None:
+        scope.update(_resolve_validated_branch(request, serializer, company))
+    return scope
 
 
 def _scoped_queryset(request, model):
     """
     Return a tenant-scoped queryset and block direct platform access.
     """
+    def _apply_not_deleted(qs):
+        if any(f.name == 'is_deleted' for f in model._meta.get_fields()):
+            return qs.filter(is_deleted=False)
+        return qs
+
     user = request.user
     if getattr(user, 'is_superuser', False) or getattr(user, 'is_platform_user', False):
         if is_impersonating(request):
             company = get_impersonated_tenant(request)
-            return model.objects.filter(company=company)
+            return _apply_not_deleted(model.objects.filter(company=company))
         raise PermissionDenied("Platform users must impersonate a tenant to access business data.")
-    
+
     # Safely get the manager
     manager = getattr(model, 'objects', None)
     if not manager:
         return model.objects.none()
-        
+
     for_user_func = getattr(manager, 'for_user', None)
     if for_user_func and callable(for_user_func):
-        return for_user_func(user)
-        
+        return _apply_not_deleted(for_user_func(user))
+
     # Fallback if for_user isn't implemented
     company = getattr(user, 'company', None)
     if company:
-        return model.objects.filter(company=company)
-        
+        return _apply_not_deleted(model.objects.filter(company=company))
+
     return model.objects.none()
 
 
 def _filter_role_visible_payments(queryset, user):
     """
-    Limit payment visibility by role.
-    Sales staff only see customer-side collections.
-    Store users only see supplier-side payments.
-    Finance/admin roles can see everything in tenant scope.
+    Limit payment visibility by role & permission groups.
+    Sales-only staff see customer-side collections.
+    Store/purchase-only staff see supplier-side payments.
+    Finance/admin/branch_manager/operations_manager roles see all payments within their scope.
     """
-    if user.is_tenant_admin or user.is_accountant:
+    if (
+        user.is_tenant_admin
+        or user.is_accountant
+        or user.is_finance_manager
+        or user.is_operations_manager
+        or user.is_branch_manager
+        or 'supervision' in (getattr(user, 'permission_groups', None) or [])
+    ):
         return queryset
     if user.is_sales_staff:
         return queryset.filter(payment_type__in=['sale', 'credit', 'refund'])
@@ -429,9 +471,31 @@ class BuyerViewSet(TenantObjectPermission, QuerysetProtectionMixin, viewsets.Mod
 
     def get_queryset(self):
         """
-        Return the list of items for this view.
+        Return the list of items for this view with prefetched M2M & annotated pending total.
         """
-        return _scoped_queryset(self.request, Buyer).select_related('tenant', 'company')
+        return (
+            _scoped_queryset(self.request, Buyer)
+            .select_related('tenant', 'company')
+            .prefetch_related(
+                Prefetch(
+                    'preferred_fish_types',
+                    queryset=Fish.objects.select_related('category', 'tenant', 'company'),
+                )
+            )
+            .annotate(
+                _annotated_total_pending=Coalesce(
+                    Sum(
+                        'sales__pending_amount',
+                        filter=Q(
+                            sales__is_deleted=False,
+                            sales__is_returned=False,
+                            sales__payment_status__in=['pending', 'partial'],
+                        ) & ~Q(sales__status='cancelled'),
+                    ),
+                    Decimal('0.00'),
+                )
+            )
+        )
 
     def perform_create(self, serializer):
         """
@@ -479,17 +543,22 @@ class BuyerViewSet(TenantObjectPermission, QuerysetProtectionMixin, viewsets.Mod
         })
 
 
-class PurchaseBatchViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
+class PurchaseBatchViewSet(TenantObjectPermission, QuerysetProtectionMixin, viewsets.ModelViewSet):
     serializer_class = PurchaseBatchSerializer
+
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return PurchaseBatchListSerializer
+        return PurchaseBatchSerializer
 
     def get_permissions(self):
         if self.action in ['list', 'retrieve', 'by_category', 'statistics', 'record_payment', 'mark_delivered', 'process_return']:
-            return [CanViewPurchases()]
+            return [TenantObjectPermission(), CanViewPurchases()]
         if self.action in ['create', 'update', 'partial_update', 'toggle_active']:
-            return [CanEditPurchases()]
+            return [TenantObjectPermission(), CanEditPurchases()]
         if self.action in ['destroy']:
-            return [CanDeletePurchases()]
-        return [CanViewPurchases()]
+            return [TenantObjectPermission(), CanDeletePurchases()]
+        return [TenantObjectPermission(), CanViewPurchases()]
 
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['purchase_type', 'status', 'fish', 'supplier', 'date']
@@ -499,18 +568,36 @@ class PurchaseBatchViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         """
-        Return the list of items for this view.
+        Return the list of items for this view with annotated sold packages & optional prefetched history.
         """
-        return _scoped_queryset(self.request, PurchaseBatch).select_related(
-            'supplier', 'fish', 'fish_category', 'tenant', 'company'
+        qs = (
+            _scoped_queryset(self.request, PurchaseBatch)
+            .select_related('supplier', 'fish', 'fish_category', 'tenant', 'company')
+            .annotate(
+                _annotated_sold_packages=Coalesce(
+                    Sum(
+                        'sales__number_of_packages_sold',
+                        filter=Q(sales__is_deleted=False, sales__is_returned=False) & ~Q(sales__status='cancelled'),
+                    ),
+                    Value(0),
+                )
+            )
         )
+        if self.action != 'list':
+            qs = qs.prefetch_related(
+                Prefetch(
+                    'history_logs',
+                    queryset=PurchaseBatchHistory.objects.select_related('changed_by').order_by('-timestamp'),
+                )
+            )
+        return qs
 
     @transaction.atomic
     def perform_create(self, serializer):
         """
         Create a new purchase batch instance.
         """
-        serializer.save(**_get_create_scope(self.request))
+        serializer.save(**_get_create_scope(self.request, serializer))
 
     @action(detail=True, methods=['get'])
     def sales_summary(self, request, pk=None):
@@ -569,17 +656,17 @@ class PurchaseBatchViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
         return Response(serializer.data)
 
 
-class SaleViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
+class SaleViewSet(TenantObjectPermission, QuerysetProtectionMixin, viewsets.ModelViewSet):
     serializer_class = SaleSerializer
 
     def get_permissions(self):
         if self.action in ['list', 'retrieve', 'by_category', 'statistics', 'record_payment', 'mark_delivered', 'process_return']:
-            return [CanViewSales()]
+            return [TenantObjectPermission(), CanViewSales()]
         if self.action in ['create', 'update', 'partial_update', 'toggle_active']:
-            return [CanEditSales()]
+            return [TenantObjectPermission(), CanEditSales()]
         if self.action in ['destroy']:
-            return [CanDeleteSales()]
-        return [CanViewSales()]
+            return [TenantObjectPermission(), CanDeleteSales()]
+        return [TenantObjectPermission(), CanViewSales()]
 
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['sale_type', 'payment_status', 'delivery_status', 'buyer', 'date']
@@ -592,14 +679,14 @@ class SaleViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
         Return the list of items for this view.
         """
         return _scoped_queryset(self.request, Sale).select_related(
-            'batch', 'buyer', 'tenant', 'company'
+            'batch', 'batch__fish', 'buyer', 'tenant', 'company'
         )
 
     def perform_create(self, serializer):
         """
         Create a new sale instance.
         """
-        instance = serializer.save(**_get_create_scope(self.request))
+        instance = serializer.save(**_get_create_scope(self.request, serializer))
         serializer.instance = instance
 
     def perform_update(self, serializer):
@@ -609,6 +696,12 @@ class SaleViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
         service = SaleService(self.request.user)
         instance = service.update_sale(serializer.instance, serializer.validated_data)
         serializer.instance = instance
+
+    def perform_destroy(self, instance):
+        """
+        Soft-delete sale and restore inventory atomically.
+        """
+        SaleService(self.request.user).soft_delete_sale(instance)
 
     @action(detail=True, methods=['post'])
     def record_payment(self, request, pk=None):
@@ -651,25 +744,33 @@ class SaleViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
         """
         sale = self.get_object()
         service = SaleService(self.request.user)
-        service.process_return(
-            sale,
-            request.data.get('return_date'),
-            request.data.get('return_reason', ''),
-            request.data.get('refund_amount', 0)
-        )
+        try:
+            service.process_return(
+                sale,
+                request.data.get('return_date'),
+                request.data.get('return_reason', ''),
+                request.data.get('refund_amount', 0)
+            )
+        except ValidationError as exc:
+            return Response(getattr(exc, 'message_dict', {'error': exc.messages}), status=status.HTTP_400_BAD_REQUEST)
         serializer = SaleSerializer(sale)
         return Response(serializer.data)
 
 
-class PaymentViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
+class PaymentViewSet(TenantObjectPermission, QuerysetProtectionMixin, viewsets.ModelViewSet):
     serializer_class = PaymentSerializer
+
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return PaymentListSerializer
+        return PaymentSerializer
 
     def get_permissions(self):
         if self.action in ['list', 'retrieve', 'by_category', 'statistics', 'metadata']:
-            return [CanViewPayments()]
+            return [TenantObjectPermission(), CanViewPayments()]
         if self.action in ['destroy']:
-            return [CanDeletePayments()]
-        return [CanEditPayments()]
+            return [TenantObjectPermission(), CanDeletePayments()]
+        return [TenantObjectPermission(), CanEditPayments()]
 
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['payment_type', 'payment_mode', 'is_cleared', 'approval_status', 'date']
@@ -679,23 +780,41 @@ class PaymentViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         """
-        Return the list of items for this view.
+        Return the list of items for this view, prefetching audit logs & journals only for detail actions.
         """
-        queryset = _scoped_queryset(self.request, Payment).select_related(
-            'purchase_batch', 'sale', 'supplier', 'buyer', 'tenant', 'company'
+        queryset = (
+            _scoped_queryset(self.request, Payment)
+            .select_related('purchase_batch', 'sale', 'supplier', 'buyer', 'tenant', 'company')
         )
+        if self.action != 'list':
+            queryset = queryset.prefetch_related(
+                Prefetch(
+                    'audit_logs',
+                    queryset=PaymentAuditLog.objects.select_related('changed_by').order_by('-timestamp'),
+                ),
+                'journal_entries',
+            )
         return _filter_role_visible_payments(queryset, self.request.user)
 
+    @transaction.atomic
     def perform_create(self, serializer):
         """
-        Create a new payment instance.
+        Create a new payment instance and synchronize balances if created directly as paid.
         """
-        instance = serializer.save(**_get_create_scope(self.request))
         from business.trading.services.payment_service import PaymentService
-        PaymentService._log_audit(
-            payment=instance, action='created', changed_by=self.request.user,
-            reason="Initial creation via API"
-        )
+
+        scope = _get_create_scope(self.request, serializer)
+        requested_status = serializer.validated_data.get('status', 'draft')
+        instance = serializer.save(**scope)
+        if requested_status == 'paid':
+            instance.status = 'draft'
+            instance.save(update_fields=['status'])
+            instance = PaymentService.mark_as_paid(instance, self.request.user)
+        else:
+            PaymentService._log_audit(
+                payment=instance, action='created', changed_by=self.request.user,
+                reason="Initial creation via API"
+            )
         serializer.instance = instance
 
     def perform_update(self, serializer):
@@ -773,17 +892,17 @@ class PaymentViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
             return Response({'error': str(e)}, status=400)
 
 
-class InventoryViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
+class InventoryViewSet(TenantObjectPermission, QuerysetProtectionMixin, viewsets.ModelViewSet):
     serializer_class = InventorySerializer
 
     def get_permissions(self):
         if self.action in ['list', 'retrieve', 'by_category', 'statistics', 'record_payment', 'mark_delivered', 'process_return']:
-            return [CanViewInventory()]
+            return [TenantObjectPermission(), CanViewInventory()]
         if self.action in ['create', 'update', 'partial_update', 'toggle_active']:
-            return [CanEditInventory()]
+            return [TenantObjectPermission(), CanEditInventory()]
         if self.action in ['destroy']:
-            return [CanDeleteInventory()]
-        return [CanViewInventory()]
+            return [TenantObjectPermission(), CanDeleteInventory()]
+        return [TenantObjectPermission(), CanViewInventory()]
 
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['status', 'fish', 'expiry_date']
@@ -803,7 +922,7 @@ class InventoryViewSet(QuerysetProtectionMixin, viewsets.ModelViewSet):
         """
         Create a new inventory instance.
         """
-        instance = serializer.save(**_get_create_scope(self.request))
+        instance = serializer.save(**_get_create_scope(self.request, serializer))
         serializer.instance = instance
 
     def perform_update(self, serializer):

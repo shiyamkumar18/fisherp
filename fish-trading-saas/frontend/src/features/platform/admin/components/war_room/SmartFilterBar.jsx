@@ -1,99 +1,298 @@
-import React, { useState, useEffect } from 'react';
-import { Search, Filter, Shield, Tag, Clock } from 'lucide-react';
-import clsx from 'clsx';
+import React, { useEffect, useRef, useState } from "react";
+import clsx from "clsx";
+import { AlertTriangle, RotateCcw, Search, ShieldAlert, Tag, UserCheck, X } from "lucide-react";
 
-export function SmartFilterBar({ filters, setFilters }) {
+const STATUS_OPTIONS = [
+  { value: "", label: "All Statuses" },
+  { value: "new", label: "New" },
+  { value: "assigned", label: "Assigned" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "waiting_for_customer", label: "Waiting for Customer" },
+  { value: "waiting_internal", label: "Waiting Internal" },
+  { value: "escalated", label: "Escalated (All)" },
+  { value: "escalated_l1", label: "Escalated L1" },
+  { value: "escalated_l2", label: "Escalated L2" },
+  { value: "escalated_l3", label: "Escalated L3" },
+  { value: "resolved", label: "Resolved" },
+  { value: "closed", label: "Closed" },
+];
+
+const PRIORITY_OPTIONS = [
+  { value: "", label: "All Priorities" },
+  { value: "critical", label: "Urgent (Critical)" },
+  { value: "high", label: "High" },
+  { value: "medium", label: "Normal (Medium)" },
+  { value: "low", label: "Low" },
+];
+
+const CATEGORY_OPTIONS = [
+  { value: "", label: "All Categories" },
+  { value: "technical", label: "Technical Issue" },
+  { value: "billing", label: "Billing" },
+  { value: "trading", label: "Trading" },
+  { value: "voice", label: "Voice Assistant" },
+  { value: "staff", label: "Staff & Permissions" },
+  { value: "branch", label: "Branch Operations" },
+  { value: "feature", label: "Feature Request" },
+  { value: "bug", label: "Bug Report" },
+  { value: "security", label: "Security Issue" },
+];
+
+export function SmartFilterBar({ filters, setFilters, agents = [], totalShown = 0, totalLoaded = 0 }) {
   const [localSearch, setLocalSearch] = useState(filters?.search || "");
+  const searchInputRef = useRef(null);
 
-  // Debounce search typing
+  // Sync external clear-all reset into local controlled input
   useEffect(() => {
-    const delay = setTimeout(() => {
-      setFilters(prev => ({ ...prev, search: localSearch }));
-    }, 500);
-    return () => clearTimeout(delay);
-  }, [localSearch, setFilters]);
+    setLocalSearch(filters?.search || "");
+  }, [filters?.search]);
 
-  const handleSelectChange = (key, value) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
+  // Debounce typing and only update filters when value actually changed
+  useEffect(() => {
+    const trimmed = localSearch;
+    if (trimmed === (filters?.search || "")) return;
+    const timer = setTimeout(() => {
+      setFilters((prev) => ({ ...prev, search: trimmed }));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [localSearch, filters?.search, setFilters]);
+
+  // Keyboard shortcut Ctrl+K / Cmd+K focuses the filter search field
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        // Defer to global header search only if outside support search; allow focus inside support page
+        if (document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
+          e.preventDefault();
+          searchInputRef.current?.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const updateFilter = (key, value) => {
+    setFilters((prev) => ({ ...prev, [key]: value }));
   };
 
-  return (
-    <div className="bg-[#121215] border-b border-white/5 py-2 px-6 flex items-center gap-3 overflow-x-auto custom-scrollbar shadow-sm">
-      <div className="flex items-center gap-2 bg-black/40 border border-white/10 rounded-md px-3 py-1.5 shrink-0 min-w-[300px]">
-        <Search size={14} className="text-slate-500" />
-        <input 
-          type="text" 
-          value={localSearch}
-          onChange={(e) => setLocalSearch(e.target.value)}
-          placeholder="Search tickets, tenants, or context (CTRL+K)..." 
-          className="bg-transparent border-none focus:outline-none text-sm text-slate-200 placeholder:text-slate-500 w-full"
-        />
-      </div>
-      
-      <div className="w-px h-4 bg-white/10 mx-2 shrink-0"></div>
-
-      <div className="flex items-center gap-2 shrink-0">
-        <FilterButton 
-          label="All Active" 
-          active={!filters?.is_escalated} 
-          onClick={() => handleSelectChange('is_escalated', '')}
-        />
-        <FilterButton 
-          label="Escalated" 
-          icon={<Shield size={12} className="text-rose-500" />} 
-          active={filters?.is_escalated === 'true'}
-          onClick={() => handleSelectChange('is_escalated', 'true')}
-        />
-      </div>
-
-      <div className="w-px h-4 bg-white/10 mx-2 shrink-0"></div>
-
-      <div className="flex items-center gap-2 shrink-0">
-        <div className="flex items-center bg-black/40 border border-white/5 rounded-md px-2 py-1 text-xs text-slate-300">
-          <span className="text-slate-500 mr-2">Priority:</span>
-          <select 
-            value={filters?.priority || ""}
-            onChange={(e) => handleSelectChange('priority', e.target.value)}
-            className="bg-transparent border-none focus:outline-none w-24 text-slate-200"
-          >
-            <option value="" className="bg-[#121215]">All</option>
-            <option value="critical" className="bg-[#121215]">Critical</option>
-            <option value="high" className="bg-[#121215]">High</option>
-            <option value="medium" className="bg-[#121215]">Medium</option>
-            <option value="low" className="bg-[#121215]">Low</option>
-          </select>
-        </div>
-        
-        <div className="flex items-center bg-black/40 border border-white/5 rounded-md px-2 py-1 text-xs text-slate-300">
-          <span className="text-slate-500 mr-2"><Tag size={12} className="inline mr-1" />Category:</span>
-          <select 
-            value={filters?.category || ""}
-            onChange={(e) => handleSelectChange('category', e.target.value)}
-            className="bg-transparent border-none focus:outline-none w-28 text-slate-200"
-          >
-            <option value="" className="bg-[#121215]">All</option>
-            <option value="technical" className="bg-[#121215]">Technical</option>
-            <option value="billing" className="bg-[#121215]">Billing</option>
-            <option value="trading" className="bg-[#121215]">Trading</option>
-          </select>
-        </div>
-      </div>
-    </div>
+  const hasActiveFilters = Boolean(
+    filters?.search ||
+      filters?.status ||
+      filters?.priority ||
+      filters?.category ||
+      filters?.assignee ||
+      filters?.is_escalated === "true" ||
+      filters?.sla_breached === "true"
   );
-}
 
-function FilterButton({ label, active, icon, className, onClick }) {
+  const handleClearAll = () => {
+    setLocalSearch("");
+    setFilters({
+      search: "",
+      status: "",
+      priority: "",
+      category: "",
+      assignee: "",
+      is_escalated: "",
+      sla_breached: "",
+    });
+  };
+
+  const activeChips = [];
+  if (filters?.search) activeChips.push({ key: "search", label: `Search: "${filters.search}"` });
+  if (filters?.status) activeChips.push({ key: "status", label: `Status: ${filters.status.replace(/_/g, " ")}` });
+  if (filters?.priority) activeChips.push({ key: "priority", label: `Priority: ${filters.priority}` });
+  if (filters?.category) activeChips.push({ key: "category", label: `Category: ${filters.category}` });
+  if (filters?.assignee) {
+    const agentMatch = agents.find((a) => String(a.id) === String(filters.assignee));
+    const assigneeLabel =
+      filters.assignee === "unassigned"
+        ? "Unassigned"
+        : filters.assignee === "me"
+        ? "Assigned to Me"
+        : agentMatch?.name || `Agent #${filters.assignee}`;
+    activeChips.push({ key: "assignee", label: `Assignee: ${assigneeLabel}` });
+  }
+  if (filters?.is_escalated === "true") activeChips.push({ key: "is_escalated", label: "Escalated Only" });
+  if (filters?.sla_breached === "true") activeChips.push({ key: "sla_breached", label: "SLA Breached" });
+
   return (
-    <button 
-      onClick={onClick}
-      className={clsx(
-        "px-3 py-1.5 rounded-md text-xs font-medium border flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer",
-        active ? "bg-white/10 text-slate-200 border-white/20" : "bg-transparent text-slate-400 border-white/5 hover:bg-white/5",
-        className
-      )}
+    <section
+      aria-label="Ticket filters"
+      className="rounded-xl border border-adminBorder bg-adminCard px-4 py-3 space-y-3"
     >
-      {icon}
-      {label}
-    </button>
+      <div className="flex flex-wrap items-center gap-2.5">
+        {/* Unified Search */}
+        <div className="relative flex-1 min-w-[220px] max-w-md">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-adminMuted pointer-events-none" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            aria-label="Search tickets by ID, subject, tenant, or agent"
+            value={localSearch}
+            onChange={(e) => setLocalSearch(e.target.value)}
+            placeholder="Search ID, subject, tenant, or agent..."
+            className="w-full h-9 rounded-lg border border-adminBorder bg-adminInput pl-9 pr-8 text-xs text-adminText placeholder:text-adminMuted focus:outline-none focus:border-adminAccentStrong"
+          />
+          {localSearch && (
+            <button
+              type="button"
+              aria-label="Clear search query"
+              onClick={() => {
+                setLocalSearch("");
+                updateFilter("search", "");
+              }}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-adminMuted hover:text-adminText p-0.5 rounded"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+
+        {/* Status Select */}
+        <select
+          aria-label="Filter by status"
+          value={filters?.status || ""}
+          onChange={(e) => updateFilter("status", e.target.value)}
+          className={clsx(
+            "h-9 rounded-lg border bg-adminInput px-2.5 text-xs font-medium text-adminText focus:outline-none focus:border-adminAccentStrong cursor-pointer",
+            filters?.status ? "border-adminAccentStrong text-adminAccentStrong" : "border-adminBorder"
+          )}
+        >
+          {STATUS_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value} className="bg-adminCard text-adminText">
+              {opt.label}
+            </option>
+          ))}
+        </select>
+
+        {/* Priority Select */}
+        <select
+          aria-label="Filter by priority"
+          value={filters?.priority || ""}
+          onChange={(e) => updateFilter("priority", e.target.value)}
+          className={clsx(
+            "h-9 rounded-lg border bg-adminInput px-2.5 text-xs font-medium text-adminText focus:outline-none focus:border-adminAccentStrong cursor-pointer",
+            filters?.priority ? "border-adminAccentStrong text-adminAccentStrong" : "border-adminBorder"
+          )}
+        >
+          {PRIORITY_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value} className="bg-adminCard text-adminText">
+              {opt.label}
+            </option>
+          ))}
+        </select>
+
+        {/* Category Select */}
+        <div className="relative flex items-center">
+          <Tag size={12} className="absolute left-2.5 text-adminMuted pointer-events-none" />
+          <select
+            aria-label="Filter by category"
+            value={filters?.category || ""}
+            onChange={(e) => updateFilter("category", e.target.value)}
+            className={clsx(
+              "h-9 rounded-lg border bg-adminInput pl-7 pr-2.5 text-xs font-medium text-adminText focus:outline-none focus:border-adminAccentStrong cursor-pointer",
+              filters?.category ? "border-adminAccentStrong text-adminAccentStrong" : "border-adminBorder"
+            )}
+          >
+            {CATEGORY_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value} className="bg-adminCard text-adminText">
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Assignee Select */}
+        <div className="relative flex items-center">
+          <UserCheck size={12} className="absolute left-2.5 text-adminMuted pointer-events-none" />
+          <select
+            aria-label="Filter by assignee"
+            value={filters?.assignee || ""}
+            onChange={(e) => updateFilter("assignee", e.target.value)}
+            className={clsx(
+              "h-9 rounded-lg border bg-adminInput pl-7 pr-2.5 text-xs font-medium text-adminText focus:outline-none focus:border-adminAccentStrong cursor-pointer",
+              filters?.assignee ? "border-adminAccentStrong text-adminAccentStrong" : "border-adminBorder"
+            )}
+          >
+            <option value="" className="bg-adminCard text-adminText">All Assignees</option>
+            <option value="unassigned" className="bg-adminCard text-adminText">Unassigned</option>
+            <option value="me" className="bg-adminCard text-adminText">Assigned to Me</option>
+            {agents.map((a) => (
+              <option key={a.id} value={String(a.id)} className="bg-adminCard text-adminText">
+                {a.name} ({a.role})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Toggle Chips */}
+        <button
+          type="button"
+          aria-pressed={filters?.is_escalated === "true"}
+          onClick={() => updateFilter("is_escalated", filters?.is_escalated === "true" ? "" : "true")}
+          className={clsx(
+            "h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer",
+            filters?.is_escalated === "true"
+              ? "border-adminWarning/50 bg-adminWarning/15 text-adminWarning"
+              : "border-adminBorder bg-adminInput text-adminMuted hover:text-adminText hover:bg-adminElevated"
+          )}
+        >
+          <ShieldAlert size={13} />
+          <span>Escalated Only</span>
+        </button>
+
+        <button
+          type="button"
+          aria-pressed={filters?.sla_breached === "true"}
+          onClick={() => updateFilter("sla_breached", filters?.sla_breached === "true" ? "" : "true")}
+          className={clsx(
+            "h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer",
+            filters?.sla_breached === "true"
+              ? "border-adminDanger/50 bg-adminDanger/15 text-adminDanger"
+              : "border-adminBorder bg-adminInput text-adminMuted hover:text-adminText hover:bg-adminElevated"
+          )}
+        >
+          <AlertTriangle size={13} />
+          <span>SLA Breached</span>
+        </button>
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={handleClearAll}
+            className="h-9 px-3 rounded-lg border border-adminBorder bg-adminElevated hover:bg-adminHover text-xs font-semibold text-adminText inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <RotateCcw size={12} />
+            <span>Clear All</span>
+          </button>
+        )}
+      </div>
+
+      {/* Active filter indicators & count */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-adminMuted pt-0.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span>
+            Showing <strong className="text-adminText font-mono">{totalShown}</strong> ticket{totalShown === 1 ? "" : "s"}
+            {hasActiveFilters && totalLoaded > totalShown ? ` (filtered from ${totalLoaded})` : ""}
+          </span>
+          {activeChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              onClick={() => {
+                if (chip.key === "search") setLocalSearch("");
+                updateFilter(chip.key, "");
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-adminAccent/35 bg-adminAccentSoft px-2 py-0.5 text-[10px] font-semibold text-adminAccentStrong hover:bg-adminAccent/20 transition-colors cursor-pointer"
+            >
+              <span>{chip.label}</span>
+              <X size={10} />
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }

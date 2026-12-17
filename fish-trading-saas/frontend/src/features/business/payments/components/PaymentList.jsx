@@ -1,4 +1,5 @@
 import { usePayments } from "../hooks/usePayments";
+import { formatINR } from "@/utils/currency";
 
 export default function PaymentList() {
   const { data, isLoading, isError, error } = usePayments();
@@ -16,7 +17,7 @@ export default function PaymentList() {
           <div key={p.id} className="border rounded p-3 bg-white shadow flex flex-col gap-1">
             <div className="font-semibold">{p.type === "buyer" ? "Buyer" : "Supplier"} Payment</div>
             <div>Entity ID: {p.entity_id}</div>
-            <div>Amount: ₹{p.amount}</div>
+            <div>Amount: {formatINR(p.amount)}</div>
             <div>Method: {p.method}</div>
             <div className="text-xs text-gray-400">{p.date}</div>
           </div>

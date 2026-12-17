@@ -52,10 +52,10 @@ const paymentMockData = [
   }
 ];
 
-export const fetchPayments = async () => {
+export const fetchPayments = async ({ signal } = {}) => {
   if (config.useMocks) return paymentMockData;
-  const response = await apiClient.get("/payments/");
-    return response.data?.results || response.data || [];
+  const response = await apiClient.get("/payments/", { signal });
+  return response.data?.results || response.data || [];
 };
 
 export const createPayment = async (data) => {
@@ -90,6 +90,11 @@ export const deletePayment = async (id) => {
 export const fetchPaymentDetails = async (id) => {
   if (config.useMocks) return paymentMockData.find(p => String(p.id) === String(id));
   const response = await apiClient.get(`/payments/${id}/`);
+  return response.data;
+};
+
+export const submitPaymentForApproval = async (id) => {
+  const response = await apiClient.post(`/payments/${id}/submit_approval/`);
   return response.data;
 };
 

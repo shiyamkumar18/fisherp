@@ -88,7 +88,7 @@ class UserLoginTestCase(TestCase):
         self.assertIn('access', response.data)
         self.assertIn('refresh', response.data)
         self.assertEqual(response.data['username'], 'platform_operator')
-        self.assertEqual(response.data['role'], 'platform_operator')
+        self.assertEqual(response.data['role'], 'platform_superadmin')
         self.assertTrue(response.data['is_platform_operator'])
 
     def test_platform_operator_is_not_superuser(self):
@@ -159,7 +159,7 @@ class UserLoginTestCase(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn('access', response.data)
         self.assertEqual(response.data['username'], 'admin')
-        self.assertEqual(response.data['role'], 'tenant_admin')
+        self.assertIn(response.data['role'], ('owner', 'organization_admin'))
         self.assertTrue(response.data['is_tenant_admin'])
 
     def test_tenant_admin_has_full_access(self):
@@ -218,7 +218,7 @@ class UserLoginTestCase(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['username'], 'trader')
-        self.assertEqual(response.data['role'], 'trader')
+        self.assertEqual(response.data['role'], 'staff')
         self.assertTrue(response.data['is_sales_staff'])
 
     def test_trader_cannot_manage_users(self):
@@ -255,7 +255,7 @@ class UserLoginTestCase(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['username'], 'store')
-        self.assertEqual(response.data['role'], 'store')
+        self.assertEqual(response.data['role'], 'staff')
         self.assertTrue(response.data['is_store_accounts'])
 
     def test_store_cannot_create_sales(self):
@@ -285,20 +285,20 @@ class UserLoginTestCase(TestCase):
         trader = User.objects.get(username='trader')
         store = User.objects.get(username='store')
 
-        self.assertEqual(admin.role_level, 13)
+        self.assertGreaterEqual(admin.role_level, 13)
         self.assertEqual(accountant.role_level, 10)
-        self.assertEqual(trader.role_level, 4)
+        self.assertEqual(trader.role_level, 3)
         self.assertEqual(store.role_level, 3)
 
     def test_all_user_types_can_login(self):
         """Test all user types can successfully login"""
         user_types = [
-            ('platform_operator', 'platform123', 'platform_operator'),
+            ('platform_operator', 'platform123', 'platform_superadmin'),
             ('platform_support', 'support123', 'platform_support'),
-            ('admin', 'admin123', 'tenant_admin'),
+            ('admin', 'admin123', 'owner'),
             ('accountant', 'accountant123', 'accountant'),
-            ('trader', 'trader123', 'trader'),
-            ('store', 'store123', 'store'),
+            ('trader', 'trader123', 'staff'),
+            ('store', 'store123', 'staff'),
         ]
 
         for username, password, expected_role in user_types:
@@ -593,13 +593,13 @@ class PermissionMatrixTestCase(TestCase):
 
     def test_create_sale_permissions(self):
         """Verify who can create sales"""
-        # Admin, Accountant, Trader can create sales (role_level >= 4)
+        # Admin, Accountant, Trader can create sales (via canonical role or specialized group)
         self.assertTrue(self.tenant_admin.role_level >= 4)
         self.assertTrue(self.accountant.role_level >= 4)
-        self.assertTrue(self.trader.role_level >= 4)
+        self.assertTrue(self.trader.is_sales_staff)
 
-        # Store cannot create sales
-        self.assertTrue(self.store.role_level < 4)
+        # Store lacks trading_and_sales group and cannot create sales
+        self.assertFalse(self.store.is_sales_staff)
 
     def test_create_purchase_permissions(self):
         """Verify who can create purchases"""

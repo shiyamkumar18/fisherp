@@ -27,7 +27,7 @@ from datetime import timedelta
 import secrets
 import string
 
-from saas_platform.accounts.permissions import IsPlatformOperator, CanUseImpersonation, IsPlatformOperatorOrReadOnlySupport
+from saas_platform.accounts.permissions import CanReadOrManageTenants
 from saas_platform.accounts.models_audit import AuditLog, ImpersonationLog, get_client_ip
 from saas_platform.companies.models import Company
 from saas_platform.subscriptions.models import Subscription, SubscriptionTier
@@ -55,7 +55,7 @@ class TenantListView(APIView):
     - Buyer names
     - Purchase details
     """
-    permission_classes = [permissions.IsAuthenticated, IsPlatformOperatorOrReadOnlySupport]
+    permission_classes = [permissions.IsAuthenticated, CanReadOrManageTenants]
     
     def get(self, request):
         # Get query params
@@ -70,6 +70,7 @@ class TenantListView(APIView):
             .prefetch_related('subscriptions__tier')
             .annotate(
                 user_count=Count('users', distinct=True),
+                active_sessions=Count('users__device_sessions', distinct=True),
                 last_activity=Max('audit_logs__timestamp')
             )
             .order_by('-created_at')
@@ -153,6 +154,8 @@ class TenantListView(APIView):
                 
                 # Usage
                 'user_count': getattr(company, 'user_count', 0),
+                'active_sessions': getattr(company, 'active_sessions', 0),
+                'failed_payment_count': subscription.failed_payment_count if subscription else 0,
                 'storage_used_mb': storage_used,
                 
                 # Activity

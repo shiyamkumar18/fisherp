@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from '@/utils/i18n.jsx';
 import { offlineDB } from '@/utils/offline-db';
+import { formatINR, formatCurrencyPerKg } from '@/utils/currency';
 import { apiClient } from '@/services/apiClient';
 import { config } from '@/config';
 
@@ -237,14 +238,14 @@ export default function HomePortal() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                       <span style={{ fontWeight: '700', fontSize: '15px', color: '#38bdf8' }}>{fishName}</span>
                       <span style={{ fontSize: '13px', color: '#94a3b8' }}>
-                        Avg: <strong style={{ color: '#f8fafc' }}>₹{avgPrice.toFixed(0)}/kg</strong>
+                        Avg: <strong style={{ color: '#f8fafc' }}>{formatCurrencyPerKg(avgPrice, { maximumFractionDigits: 0 })}</strong>
                       </span>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
                       {prices.slice(0, 3).map((p, pIdx) => (
                         <div key={pIdx} style={{ backgroundColor: '#0f172a', padding: '6px', borderRadius: '6px', textAlign: 'center', fontSize: '12px' }}>
                           <span style={{ textTransform: 'capitalize', color: '#94a3b8', display: 'block', fontSize: '10px' }}>{p.city}</span>
-                          <span style={{ fontWeight: '600' }}>₹{parseFloat(p.price_per_kg).toFixed(0)}</span>
+                          <span style={{ fontWeight: '600' }}>{formatINR(parseFloat(p.price_per_kg), { maximumFractionDigits: 0 })}</span>
                         </div>
                       ))}
                     </div>

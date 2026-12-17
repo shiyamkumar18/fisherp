@@ -1,6 +1,6 @@
 import { apiClient } from "@/services/apiClient";
 
-export const fetchOrders = async ({ page = 1, search = "", filters = {} } = {}) => {
+export const fetchOrders = async ({ page = 1, search = "", filters = {}, signal } = {}) => {
   const params = { page, search };
   
   if (filters.deliveryStatus && filters.deliveryStatus !== "all") {
@@ -12,7 +12,7 @@ export const fetchOrders = async ({ page = 1, search = "", filters = {} } = {}) 
     params.payment_status = filters.paymentStatus === "partially_paid" ? "partial" : filters.paymentStatus;
   }
   
-  const response = await apiClient.get("/sales/", { params });
+  const response = await apiClient.get("/sales/", { params, signal });
   return response.data;
 };
 

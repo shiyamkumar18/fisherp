@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ShieldAlert, AlertTriangle, Building, CreditCard, Clock, Activity, CloudOff, FileText, CheckCircle2, XCircle, HardDrive, Key, UserCheck, ShieldClose, DollarSign, LifeBuoy, RotateCcw } from 'lucide-react';
 import { useToast } from "@/components/shared/toast-provider";
 import clsx from 'clsx';
+import { formatINR } from '@/utils/currency';
 
 export const TenantIntelligenceSidebar = React.memo(({ tenantId, tenants, intelligence, loading }) => {
   const selectedTenant = tenants.find(t => t.id.toString() === tenantId?.toString());
@@ -18,10 +19,10 @@ export const TenantIntelligenceSidebar = React.memo(({ tenantId, tenants, intell
 
   if (!selectedTenant) {
     return (
-      <div className="col-span-12 lg:col-span-3 bg-[#0d0e12] border border-white/5 rounded-2xl p-6 flex flex-col justify-center min-h-[300px] text-center">
-        <ShieldAlert className="w-8 h-8 text-slate-600 mx-auto mb-3" />
-        <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Tenant Intelligence</h4>
-        <p className="text-[11px] text-slate-500 mt-2 px-4 leading-relaxed">
+      <div className="col-span-12 lg:col-span-3 bg-adminCard border border-adminBorder rounded-2xl p-6 flex flex-col justify-center min-h-[300px] text-center">
+        <ShieldAlert className="w-8 h-8 text-adminMuted mx-auto mb-3" />
+        <h4 className="text-xs font-bold text-adminMuted uppercase tracking-wider">Tenant Intelligence</h4>
+        <p className="text-[11px] text-adminMuted mt-2 px-4 leading-relaxed">
           Select a target tenant on the left to pull live subscription health, support metrics, and diagnostic options.
         </p>
       </div>
@@ -30,9 +31,9 @@ export const TenantIntelligenceSidebar = React.memo(({ tenantId, tenants, intell
 
   if (loading || !intelligence) {
     return (
-      <div className="col-span-12 lg:col-span-3 bg-[#0d0e12] border border-white/5 rounded-2xl p-6 flex flex-col justify-center items-center min-h-[300px] gap-3">
+      <div className="col-span-12 lg:col-span-3 bg-adminCard border border-adminBorder rounded-2xl p-6 flex flex-col justify-center items-center min-h-[300px] gap-3">
         <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-        <p className="text-xs text-slate-400 font-medium">Fetching tenant telemetry...</p>
+        <p className="text-xs text-adminMuted font-medium">Fetching tenant telemetry...</p>
       </div>
     );
   }
@@ -43,14 +44,14 @@ export const TenantIntelligenceSidebar = React.memo(({ tenantId, tenants, intell
   const security = intelligence.security_events || [];
 
   return (
-    <div className="col-span-12 lg:col-span-3 bg-[#0d0e12] border border-white/5 rounded-2xl p-6 overflow-y-auto custom-scrollbar flex flex-col max-h-[calc(92vh-178px)] gap-5">
+    <div className="col-span-12 lg:col-span-3 bg-adminCard border border-adminBorder rounded-2xl p-6 overflow-y-auto custom-scrollbar flex flex-col max-h-[calc(92vh-178px)] gap-5">
       
       {/* Target Tenant Profile */}
       <div className="space-y-2">
         <div className="flex items-start justify-between">
           <div>
-            <h4 className="text-sm font-bold text-slate-200">{intelligence.tenant?.name}</h4>
-            <p className="text-[10px] text-slate-500 font-mono mt-0.5">ID: {intelligence.tenant?.id} | v{intelligence.tenant?.platform_version || '8.0.8'}</p>
+            <h4 className="text-sm font-bold text-adminText">{intelligence.tenant?.name}</h4>
+            <p className="text-[10px] text-adminMuted font-mono mt-0.5">ID: {intelligence.tenant?.id} | v{intelligence.tenant?.platform_version || '8.0.8'}</p>
           </div>
           <span className={clsx(
             "text-[9px] font-bold px-2 py-0.5 rounded border uppercase tracking-wider",
@@ -62,25 +63,25 @@ export const TenantIntelligenceSidebar = React.memo(({ tenantId, tenants, intell
       </div>
 
       {/* Subscription & Finance */}
-      <div className="bg-white/[0.02] border border-white/5 rounded-xl p-3.5 space-y-3">
-        <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-          <CreditCard size={12} className="text-indigo-400" /> Subscription & MRR
+      <div className="bg-adminCard border border-adminBorder rounded-xl p-3.5 space-y-3">
+        <div className="flex items-center gap-1.5 text-[10px] font-bold text-adminMuted uppercase tracking-wider">
+          <CreditCard size={12} className="text-adminAccentStrong" /> Subscription & MRR
         </div>
 
-        <div className="grid grid-cols-2 gap-3 border-b border-white/5 pb-2.5">
+        <div className="grid grid-cols-2 gap-3 border-b border-adminBorder pb-2.5">
           <div>
-            <span className="text-[9px] text-slate-500 block">Current Plan</span>
-            <span className="text-xs font-bold text-indigo-400">{sub.tier || 'None'}</span>
+            <span className="text-[9px] text-adminMuted block">Current Plan</span>
+            <span className="text-xs font-bold text-adminAccentStrong">{sub.tier || 'None'}</span>
           </div>
           <div>
-            <span className="text-[9px] text-slate-500 block">MRR</span>
-            <span className="text-xs font-bold text-slate-200">${sub.mrr?.toFixed(2) || '0.00'}</span>
+            <span className="text-[9px] text-adminMuted block">MRR</span>
+            <span className="text-xs font-bold text-adminText">{formatINR(sub.mrr || 0)}</span>
           </div>
         </div>
 
         <div>
           <div className="flex justify-between items-center text-[10px] mb-1">
-            <span className="text-slate-500">Health Score</span>
+            <span className="text-adminMuted">Health Score</span>
             <span className={clsx(
               "font-bold font-mono",
               sub.health_score > 80 ? "text-emerald-400" : sub.health_score > 50 ? "text-amber-400" : "text-rose-400"
@@ -113,58 +114,58 @@ export const TenantIntelligenceSidebar = React.memo(({ tenantId, tenants, intell
       </div>
 
       {/* Operational Footprint */}
-      <div className="space-y-2 bg-white/[0.01] border border-white/5 rounded-xl p-3.5">
-        <h5 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-          <Activity size={12} className="text-indigo-400" /> Operational Metrics
+      <div className="space-y-2 bg-white/[0.01] border border-adminBorder rounded-xl p-3.5">
+        <h5 className="text-[10px] font-bold text-adminMuted uppercase tracking-wider flex items-center gap-1.5">
+          <Activity size={12} className="text-adminAccentStrong" /> Operational Metrics
         </h5>
         
         <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-[10px] font-mono">
-          <div className="flex items-center justify-between border-b border-white/5 pb-1">
-            <span className="text-slate-500">Branches</span>
-            <span className="text-slate-300 font-bold">{metrics.branches || 0}</span>
+          <div className="flex items-center justify-between border-b border-adminBorder pb-1">
+            <span className="text-adminMuted">Branches</span>
+            <span className="text-adminText font-bold">{metrics.branches || 0}</span>
           </div>
-          <div className="flex items-center justify-between border-b border-white/5 pb-1">
-            <span className="text-slate-500">Active Staff</span>
-            <span className="text-slate-300 font-bold">{metrics.staff || 0}</span>
+          <div className="flex items-center justify-between border-b border-adminBorder pb-1">
+            <span className="text-adminMuted">Active Staff</span>
+            <span className="text-adminText font-bold">{metrics.staff || 0}</span>
           </div>
-          <div className="flex items-center justify-between border-b border-white/5 pb-1">
-            <span className="text-slate-500">Total Sales</span>
-            <span className="text-slate-300 font-bold">{metrics.sales || 0}</span>
+          <div className="flex items-center justify-between border-b border-adminBorder pb-1">
+            <span className="text-adminMuted">Total Sales</span>
+            <span className="text-adminText font-bold">{metrics.sales || 0}</span>
           </div>
-          <div className="flex items-center justify-between border-b border-white/5 pb-1">
-            <span className="text-slate-500">API Latency</span>
+          <div className="flex items-center justify-between border-b border-adminBorder pb-1">
+            <span className="text-adminMuted">API Latency</span>
             <span className="text-amber-400 font-bold">142ms</span>
           </div>
-          <div className="flex items-center justify-between border-b border-white/5 pb-1 col-span-2">
-            <span className="text-slate-500 flex items-center gap-1"><HardDrive size={10}/> Storage Used</span>
-            <span className="text-slate-300 font-bold">{metrics.storage_usage || 'Unknown'}</span>
+          <div className="flex items-center justify-between border-b border-adminBorder pb-1 col-span-2">
+            <span className="text-adminMuted flex items-center gap-1"><HardDrive size={10}/> Storage Used</span>
+            <span className="text-adminText font-bold">{metrics.storage_usage || 'Unknown'}</span>
           </div>
         </div>
       </div>
 
       {/* Support Health */}
-      <div className="space-y-2 bg-white/[0.01] border border-white/5 rounded-xl p-3.5">
-        <h5 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-          <LifeBuoy size={12} className="text-indigo-400" /> Active Support State
+      <div className="space-y-2 bg-white/[0.01] border border-adminBorder rounded-xl p-3.5">
+        <h5 className="text-[10px] font-bold text-adminMuted uppercase tracking-wider flex items-center gap-1.5">
+          <LifeBuoy size={12} className="text-adminAccentStrong" /> Active Support State
         </h5>
         
         <div className="grid grid-cols-2 gap-2 text-center">
-          <div className="bg-black/40 border border-white/5 rounded-lg p-2">
-            <span className="text-[9px] text-slate-500 uppercase block">Open Tickets</span>
+          <div className="bg-adminInput border border-adminBorder rounded-lg p-2">
+            <span className="text-[9px] text-adminMuted uppercase block">Open Tickets</span>
             <span className="text-sm font-bold text-amber-400">{support.open_tickets || 0}</span>
           </div>
-          <div className="bg-black/40 border border-white/5 rounded-lg p-2">
-            <span className="text-[9px] text-slate-500 uppercase block">Escalations</span>
+          <div className="bg-adminInput border border-adminBorder rounded-lg p-2">
+            <span className="text-[9px] text-adminMuted uppercase block">Escalations</span>
             <span className="text-sm font-bold text-rose-400">{support.escalated_tickets || 0}</span>
           </div>
         </div>
 
         {support.recent_incidents?.length > 0 && (
           <div className="space-y-1.5 mt-2">
-            <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Recent Tickets</p>
+            <p className="text-[9px] font-bold text-adminMuted uppercase tracking-wider">Recent Tickets</p>
             {support.recent_incidents.map((tkt, idx) => (
-              <div key={idx} className="flex justify-between items-center bg-black/20 p-2 rounded-lg border border-white/5 text-[10px]">
-                <span className="text-indigo-400 font-mono truncate max-w-[100px]">{tkt.ticket_number}</span>
+              <div key={idx} className="flex justify-between items-center bg-black/20 p-2 rounded-lg border border-adminBorder text-[10px]">
+                <span className="text-adminAccentStrong font-mono truncate max-w-[100px]">{tkt.ticket_number}</span>
                 <span className={clsx(
                   "px-1.5 py-0.5 rounded text-[8px] uppercase font-bold",
                   tkt.status === 'resolved' || tkt.status === 'closed' ? "bg-emerald-500/10 text-emerald-400" : "bg-amber-500/10 text-amber-400"
@@ -177,7 +178,7 @@ export const TenantIntelligenceSidebar = React.memo(({ tenantId, tenants, intell
 
       {/* Security Alert Log */}
       {security.length > 0 && (
-        <div className="space-y-2 bg-[#1a0f12] border border-rose-950/30 rounded-xl p-3.5">
+        <div className="space-y-2 bg-adminDanger/10 border border-adminDanger/30 rounded-xl p-3.5">
           <h5 className="text-[10px] font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
             <CloudOff size={12} /> Security Flags
           </h5>
@@ -193,16 +194,16 @@ export const TenantIntelligenceSidebar = React.memo(({ tenantId, tenants, intell
       )}
 
       {/* Quick Actions Panel */}
-      <div className="space-y-2 border-t border-white/5 pt-4">
-        <h5 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Quick Actions</h5>
+      <div className="space-y-2 border-t border-adminBorder pt-4">
+        <h5 className="text-[10px] font-bold text-adminMuted uppercase tracking-wider">Quick Actions</h5>
         <div className="grid grid-cols-2 gap-2">
           {[
-            { id: 'view', label: 'View Tenant', icon: <Building size={11} />, cls: 'bg-white/5 hover:bg-white/10 text-slate-200' },
-            { id: 'impersonate', label: 'Impersonate', icon: <UserCheck size={11} />, cls: 'bg-white/5 hover:bg-white/10 text-slate-200' },
+            { id: 'view', label: 'View Tenant', icon: <Building size={11} />, cls: 'bg-adminElevated hover:bg-adminHover text-adminText' },
+            { id: 'impersonate', label: 'Impersonate', icon: <UserCheck size={11} />, cls: 'bg-adminElevated hover:bg-adminHover text-adminText' },
             { id: 'suspend', label: 'Suspend', icon: <ShieldClose size={11} />, cls: 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20' },
-            { id: 'billing', label: 'Open Billing', icon: <DollarSign size={11} />, cls: 'bg-white/5 hover:bg-white/10 text-slate-200' },
-            { id: 'incident', label: 'Create Incident', icon: <LifeBuoy size={11} />, cls: 'bg-white/5 hover:bg-white/10 text-slate-200' },
-            { id: 'reset', label: 'Reset Session', icon: <RotateCcw size={11} />, cls: 'bg-white/5 hover:bg-white/10 text-slate-200' }
+            { id: 'billing', label: 'Open Billing', icon: <DollarSign size={11} />, cls: 'bg-adminElevated hover:bg-adminHover text-adminText' },
+            { id: 'incident', label: 'Create Incident', icon: <LifeBuoy size={11} />, cls: 'bg-adminElevated hover:bg-adminHover text-adminText' },
+            { id: 'reset', label: 'Reset Session', icon: <RotateCcw size={11} />, cls: 'bg-adminElevated hover:bg-adminHover text-adminText' }
           ].map(act => (
             <button
               key={act.id}

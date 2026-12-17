@@ -108,12 +108,56 @@ class PaymentService:
         return payment
 
     @staticmethod
+    def _is_inbound(payment):
+        return payment.payment_type in {'sale', 'credit', 'inbound'}
+
+    @staticmethod
+    def _apply_settlement(payment, reverse=False):
+        """
+        Synchronize linked Sale, PurchaseBatch, Supplier, and Buyer balances when a
+        payment transitions to 'paid' (reverse=False) or is reversed (reverse=True).
+        """
+        from business.trading.models import Sale, PurchaseBatch, Supplier
+
+        sign = Decimal('-1') if reverse else Decimal('1')
+        delta = (payment.amount or Decimal('0.00')) * sign
+
+        if payment.sale_id and PaymentService._is_inbound(payment):
+            locked_sale = Sale.all_objects.select_for_update().get(pk=payment.sale_id)
+            new_received = max(Decimal('0.00'), (locked_sale.amount_received or Decimal('0.00')) + delta)
+            final_amt = locked_sale.final_amount or locked_sale.total_revenue or Decimal('0.00')
+            if final_amt > 0 and new_received > final_amt and not reverse:
+                raise ValueError(f"Payment exceeds remaining invoice balance of {max(Decimal('0.00'), final_amt - (locked_sale.amount_received or Decimal('0.00'))):.2f}.")
+            locked_sale.amount_received = new_received
+            locked_sale.save()
+
+        if payment.purchase_batch_id and payment.payment_type in {'purchase', 'advance', 'outbound'}:
+            locked_batch = PurchaseBatch.all_objects.select_for_update().get(pk=payment.purchase_batch_id)
+            new_paid = max(Decimal('0.00'), (locked_batch.amount_paid or Decimal('0.00')) + delta)
+            total_exp = locked_batch.total_expense or Decimal('0.00')
+            if total_exp > 0 and new_paid > total_exp and not reverse:
+                raise ValueError(f"Payment exceeds remaining batch balance of {max(Decimal('0.00'), total_exp - (locked_batch.amount_paid or Decimal('0.00'))):.2f}.")
+            locked_batch.amount_paid = new_paid
+            locked_batch.pending_amount = max(Decimal('0.00'), total_exp - new_paid)
+            locked_batch.save()
+
+        if payment.supplier_id and payment.payment_type in {'purchase', 'advance', 'outbound'}:
+            locked_supplier = Supplier.all_objects.select_for_update().get(pk=payment.supplier_id)
+            locked_supplier.total_paid = max(Decimal('0.00'), (locked_supplier.total_paid or Decimal('0.00')) + delta)
+            locked_supplier.outstanding_amount = max(Decimal('0.00'), (locked_supplier.outstanding_amount or Decimal('0.00')) - delta)
+            if not reverse:
+                locked_supplier.last_payment_date = payment.date
+            locked_supplier.save(update_fields=['total_paid', 'outstanding_amount', 'last_payment_date'])
+
+    @staticmethod
     @transaction.atomic
     def mark_as_paid(payment, user):
         if payment.status not in ['draft', 'approved']:
             raise ValueError(f"Cannot mark this payment as paid from status {payment.status}.")
         
         old_status = payment.status
+        PaymentService._apply_settlement(payment, reverse=False)
+
         payment.status = 'paid'
         payment.paid_at = timezone.now()
         payment.processed_by = user
@@ -122,8 +166,7 @@ class PaymentService:
         payment.save()
         
         # Post Journal Entry
-        # Inbound (from Buyer -> us)
-        if payment.payment_type == 'inbound':
+        if PaymentService._is_inbound(payment):
             debit = "Cash/Bank"
             credit = "Accounts Receivable"
         else: # Outbound (from us -> Supplier)
@@ -154,12 +197,13 @@ class PaymentService:
             raise ValueError("Only paid payments can be reversed.")
         if not reason:
             raise ValueError("Reason is required for reversal.")
-            
+
+        PaymentService._apply_settlement(payment, reverse=True)
         payment.status = 'reversed'
         payment.save()
         
         # Reverse Journal Entry
-        if payment.payment_type == 'inbound':
+        if PaymentService._is_inbound(payment):
             debit = "Accounts Receivable"
             credit = "Cash/Bank"
         else:

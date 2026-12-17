@@ -41,10 +41,9 @@ class TestConcurrentRecordCreation:
         t1.join()
         t2.join()
 
-        # At least one create must have succeeded
-        assert len(results) >= 1, f"No buyers created; errors: {errors}"
-        # All successful IDs must be unique
-        assert len(results) == len(set(results))
+        assert errors == [], f"Unexpected concurrent errors: {errors}"
+        assert len(results) == 2
+        assert len(set(results)) == 2
 
     def test_two_fish_categories_created_concurrently_are_unique(self):
         from business.trading.models import FishCategory
@@ -70,8 +69,9 @@ class TestConcurrentRecordCreation:
         t1.join()
         t2.join()
 
-        assert len(results) >= 1, f"No categories created; errors: {errors}"
-        assert len(results) == len(set(results))
+        assert errors == [], f"Unexpected concurrent errors: {errors}"
+        assert len(results) == 2
+        assert len(set(results)) == 2
 
 
 class TestBatchNumberUniqueness:
@@ -113,11 +113,10 @@ class TestBatchNumberUniqueness:
         for t in threads:
             t.join()
 
-        # At least one batch should have been created successfully
-        assert len(batches) >= 1, f"No batches created. Errors: {errors}"
-        # Verify uniqueness of batch_numbers among successful creates
+        assert errors == [], f"Unexpected concurrent errors: {errors}"
+        assert len(batches) == 3
         batch_numbers = [b.batch_number for b in batches if b.batch_number]
-        assert len(batch_numbers) == len(set(batch_numbers)), "Batch numbers not unique!"
+        assert len(batch_numbers) == 3
 
 
 class TestAtomicTransactionRollback:
